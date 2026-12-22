@@ -2,8 +2,8 @@
 
 🇫🇷 [Français](#français) · 🇬🇧 [English](#english)
 
-> ⚠️ **Projet expérimental, non maintenu. Aucun lien avec Bloomberg. Pas un conseil en investissement.**
-> ⚠️ **Experimental, unmaintained project. Not affiliated with Bloomberg. Not investment advice.**
+> ⚠️ **Projet expérimental. Aucun lien avec Bloomberg. Pas un conseil en investissement.**
+> ⚠️ **Experimental project. Not affiliated with Bloomberg. Not investment advice.**
 
 ---
 
@@ -16,7 +16,7 @@ macroéconomie, crypto et actualités à partir de sources de données gratuites
 
 - **Cotations différées** : les cours affichés ont en général **environ 15 minutes de retard** (parfois plus, selon
   la place boursière). Ce n'est pas un outil de trading en temps réel.
-- **Projet expérimental et non maintenu** : je l'ai construit pour mon usage personnel. Les *pull requests* sont les
+- **Projet expérimental** : je l'ai construit pour mon usage personnel. Les *pull requests* sont les
   bienvenues, mais **sans garantie de réponse**.
 - **Aucun lien avec Bloomberg** : ce projet n'est ni affilié, ni approuvé, ni soutenu par Bloomberg L.P. ou par
   l'un des fournisseurs de données cités.
@@ -133,7 +133,7 @@ crypto and news from free data sources.**
 
 - **Delayed quotes**: prices are usually **delayed by about 15 minutes** (sometimes more, depending on the
   exchange). This is not a real-time trading tool.
-- **Experimental and unmaintained**: I built it for my own use. Pull requests are welcome, but **there is no
+- **Experimental**: I built it for my own use. Pull requests are welcome, but **there is no
   guarantee of a reply**.
 - **Not affiliated with Bloomberg**: this project is not affiliated with, endorsed or sponsored by Bloomberg L.P.
   or by any of the data providers listed below.
