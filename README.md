@@ -12,6 +12,12 @@
 **Terminal Financier est un terminal financier personnel, qui tourne sur votre ordinateur et affiche marchés, actions,
 macroéconomie, crypto et actualités à partir de sources de données gratuites.**
 
+![Marchés mondiaux et carte de chaleur](docs/images/marches-mondiaux.jpg)
+
+| Courbes des taux | Graphique d'une action |
+| --- | --- |
+| ![Courbes des taux américaine et européenne](docs/images/courbes-des-taux.jpg) | ![Cours d'Apple sur un an](docs/images/graphique-apple.jpg) |
+
 ### À savoir avant de commencer
 
 - **Cotations différées** : les cours affichés ont en général **environ 15 minutes de retard** (parfois plus, selon
@@ -25,29 +31,27 @@ macroéconomie, crypto et actualités à partir de sources de données gratuites
 
 ### Limites connues
 
-*Constaté en décembre 2026.* Yahoo refuse une partie des demandes du terminal (HTTP 429). Le terminal s'identifie
-sous son vrai nom et ne contourne pas ce refus. Conséquences :
+**Yahoo Finance est un accès non officiel.** Testé le 22 décembre 2026 depuis une connexion personnelle : cours, fiches
+actions, fiches ETF, screener, calendrier et sociétés comparables fonctionnent. Yahoo peut quand même refuser une partie
+des demandes (HTTP 429), comme on l'a constaté en décembre 2026 dans un autre environnement de test. Le terminal
+s'identifie sous son vrai nom et ne contourne pas ces refus.
 
-**Ne marche pas**
-- le screener d'actions ;
-- les calendriers Yahoo (résultats d'entreprises, statistiques économiques) et les alertes « résultats » ;
-- les fiches détaillées des ETF (composition, frais, encours) ;
-- sur les fiches actions : description, dirigeants, actionnaires, avis d'analystes, bêta, dividendes ;
-- les capitalisations et multiples des sociétés comparables, et la répartition du portefeuille par secteur et pays.
+**Si Yahoo refuse**
+- les cours viennent de l'historique de prix, relu toutes les 5 minutes au plus ;
+- les ratios des fiches actions sont calculés sur le dernier exercice annuel, pas sur les 12 derniers mois ;
+- le screener, les calendriers Yahoo, les alertes « résultats », les fiches détaillées des ETF, une partie des fiches
+  actions (description, dirigeants, actionnaires, avis d'analystes, bêta, dividendes), les multiples des sociétés
+  comparables et la répartition du portefeuille par secteur et pays sont indisponibles ;
+- pour les actions étrangères cotées aux États-Unis (ADR), ni capitalisation ni valeur par action : le nombre d'actions
+  ordinaires ne correspond pas au cours de l'ADR.
 
-**Marche, mais autrement**
-- **Cours** : pris dans l'historique de prix de Yahoo, relus toutes les 5 minutes au plus. L'heure du cours est
-  affichée ; Yahoo n'indique pas son retard.
-- **Ratios des fiches actions** : calculés sur le dernier exercice annuel, pas sur les 12 derniers mois.
-- **Chiffre d'affaires** : Yahoo le renvoie vide. Il est recalculé (coût des ventes + marge brute) ou pris à la SEC
-  pour les sociétés américaines qui n'ont pas ces lignes, comme les banques. L'origine est indiquée par †.
-- **Bénéfice par action** : vient de la SEC pour les sociétés américaines (parfois absent) ; indisponible pour les
-  autres.
-- **Actions étrangères cotées aux États-Unis (ADR)** : pas de capitalisation ni de valeur par action, car le nombre
-  d'actions ordinaires ne correspond pas au cours de l'ADR.
+**Dans tous les cas**
+- **Chiffre d'affaires des états financiers** : Yahoo le renvoie vide. Il est recalculé (coût des ventes + marge brute) ou
+  pris à la SEC pour les sociétés américaines qui n'ont pas ces lignes, comme les banques. L'origine est indiquée par †.
+- **Bénéfice par action des états financiers** : vient de la SEC pour les sociétés américaines (parfois absent) ;
+  indisponible pour les autres.
 
-D'autres sites peuvent aussi refuser l'accès (par exemple les flux CNBC). Le panneau `SRC` montre l'état de chaque
-source. Yahoo peut changer ses règles à tout moment, dans un sens ou dans l'autre.
+D'autres sites peuvent aussi refuser l'accès. Le panneau `SRC` montre l'état de chaque source.
 
 ### Ce qu'il fait
 
@@ -129,6 +133,12 @@ conservé) et Apache ECharts (Apache 2.0).
 **Financial Terminal is a personal app that runs on your own computer and shows markets, stocks, macro,
 crypto and news from free data sources.**
 
+![World markets and heatmap](docs/images/marches-mondiaux.jpg)
+
+| Yield curves | Stock chart |
+| --- | --- |
+| ![US and euro area yield curves](docs/images/courbes-des-taux.jpg) | ![Apple price over one year](docs/images/graphique-apple.jpg) |
+
 ### Before you start
 
 - **Delayed quotes**: prices are usually **delayed by about 15 minutes** (sometimes more, depending on the
@@ -142,28 +152,27 @@ crypto and news from free data sources.**
 
 ### Known limitations
 
-*Observed in December 2026.* Yahoo refuses some of the terminal's requests (HTTP 429). The terminal identifies itself
-under its real name and does not work around that refusal. As a result:
+**Yahoo Finance is accessed unofficially.** Tested on 22 December 2026 from a home connection: prices, stock pages, ETF
+pages, the screener, the calendar and peer companies all work. Yahoo may still refuse some requests (HTTP 429), as seen in
+December 2026 in another test environment. The terminal identifies itself under its real name and does not work around
+those refusals.
 
-**Does not work**
-- the stock screener;
-- Yahoo calendars (company earnings, economic releases) and "earnings" alerts;
-- detailed ETF pages (holdings, fees, assets);
-- on stock pages: description, management, shareholders, analyst opinions, beta, dividends;
-- market caps and multiples of peer companies, and the portfolio breakdown by sector and country.
+**If Yahoo refuses**
+- prices come from the price history, re-read every 5 minutes at most;
+- ratios on stock pages are computed on the last fiscal year, not the last 12 months;
+- the screener, Yahoo calendars, "earnings" alerts, detailed ETF pages, part of the stock pages (description, management,
+  shareholders, analyst opinions, beta, dividends), peer multiples and the portfolio breakdown by sector and country are
+  unavailable;
+- foreign companies listed in the US (ADRs) show no market cap or value per share, because the number of ordinary shares
+  does not match the ADR price.
 
-**Works, but differently**
-- **Prices** come from Yahoo's price history, re-read every 5 minutes at most. The time of each price is shown; Yahoo
-  does not state its delay.
-- **Ratios on stock pages** are computed on the last fiscal year, not the last 12 months.
-- **Revenue**: Yahoo returns it empty. It is rebuilt (cost of revenue + gross profit), or taken from the SEC for US
-  companies without those lines, such as banks. The origin is marked with †.
-- **Earnings per share** come from the SEC for US companies (sometimes missing); unavailable for the others.
-- **Foreign companies listed in the US (ADRs)**: no market cap or value per share, because the number of ordinary
-  shares does not match the ADR price.
+**In all cases**
+- **Revenue in financial statements**: Yahoo returns it empty. It is rebuilt (cost of revenue + gross profit), or taken
+  from the SEC for US companies without those lines, such as banks. The origin is marked with †.
+- **Earnings per share in financial statements** come from the SEC for US companies (sometimes missing); unavailable for
+  the others.
 
-Other sites may refuse access too (CNBC feeds, for example). The `SRC` panel shows the state of each source. Yahoo can
-change its rules at any time, either way.
+Other sites may refuse access too. The `SRC` panel shows the state of each source.
 
 ### What it does
 
