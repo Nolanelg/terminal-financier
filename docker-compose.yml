@@ -1,0 +1,14 @@
+services:
+  terminal:
+    build: .
+    image: terminal-financier:latest
+    ports:
+      - "127.0.0.1:8000:8000"   # bound to localhost only: personal data (portfolio) lives here
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - terminal-financier-data:/data
+    restart: unless-stopped
+volumes:
+  terminal-financier-data:

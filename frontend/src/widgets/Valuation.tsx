@@ -1,0 +1,298 @@
+import { useEffect, useMemo, useState } from "react";
+import type { WidgetProps } from "./registry";
+import { useEnv } from "@/lib/hooks";
+import { usePanelSymbol, useTerminal } from "@/state/store";
+import { useReportProv } from "@/components/shell/Panel";
+import { ErrorState, Loading } from "@/components/ui/States";
+import { Tabs } from "@/components/ui/Tabs";
+import { PriceHistoryNote } from "@/components/ui/SourceBadge";
+import { LineSources } from "./LineSources";
+import { big, fmt, pct, px, ts, NA } from "@/lib/format";
+import { enc } from "@/lib/api";
+import { capm, compsValuation, dcf, ddmGordon, ddmTwoStage, sensitivity, upside, wacc, type DcfInputs } from "@/lib/valuation";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Scenario = { name: string; inputs: DcfInputs };
+type Tab = "dcf" | "wacc" | "sens" | "scen" | "comps" | "ddm";
+
+function NumIn({ label, value, onChange, step = 0.1, suffix = "%", scale = 100, title, dp = 2 }: { label: string; value: number; onChange: (v: number) => void; step?: number; suffix?: string; scale?: number; title?: string; dp?: number }) {
+  return (
+    <label className="flex items-center gap-1 text-xs" title={title}>
+      <span className="w-[118px] text-dim truncate">{label}</span>
+      <input className="inp w-[70px] text-right" type="number" step={step} value={Number.isFinite(value) ? +(value * scale).toFixed(dp) : ""}
+        onChange={(e) => onChange(Number(e.target.value) / scale)} />
+      <span className="text-mute text-2xs w-[16px]">{suffix}</span>
+    </label>
+  );
+}
+
+export default function Valuation({ panel }: WidgetProps) {
+  const [symbol] = usePanelSymbol(panel);
+  const setCfg = useTerminal((s) => s.setPanelConfig);
+  const [tab, setTab] = useState<Tab>("dcf");
+  const prof = useEnv<any>(`/api/equity/${enc(symbol)}/profile`);
+  const fin = useEnv<any>(`/api/equity/${enc(symbol)}/financials?freq=annual`);
+  const peers = useEnv<any[]>(tab === "comps" ? `/api/equity/${enc(symbol)}/peers` : null);
+  useReportProv(fin.data);
+  const p = prof.data?.data;
+  const f = fin.data?.data;
+
+  // --- defaults derived from the latest fiscal year (transparent: shown as "seed")
+  const seed = useMemo(() => {
+    if (!f || !f.periods.length) return null;
+    const last = f.periods[f.periods.length - 1];
+    const r = f.ratios[last] ?? {};
+    const inc = f.statements.income, cf = f.statements.cashflow, bal = f.statements.balance;
+    const rev = r.revenue ?? NaN;  // never 0: a missing revenue must not look like a result
+    const da = inc.ReconciledDepreciation?.[last] ?? cf.DepreciationAndAmortization?.[last] ?? 0;
+    const capex = Math.abs(cf.CapitalExpenditure?.[last] ?? 0);
+    const growths = f.periods.map((x: string) => f.ratios[x]?.revenue_growth).filter((x: number | null) => x != null) as number[];
+    const g0 = growths.length ? growths.slice(-3).reduce((a, b) => a + b, 0) / Math.min(3, growths.length) / 100 : 0.05;
+    // without the company profile, the share count comes from the statements (except ADRs: see shares_note)
+    const shares = p?.stats?.shares_outstanding ?? (p?.stats?.shares_note ? NaN : r.shares_diluted ?? bal.OrdinarySharesNumber?.[last] ?? NaN);
+    const netDebt = r.net_debt ?? ((bal.TotalDebt?.[last] ?? 0) - (bal.CashCashEquivalentsAndShortTermInvestments?.[last] ?? 0));
+    const minorities = (bal.TotalEquityGrossMinorityInterest?.[last] ?? 0) - (bal.StockholdersEquity?.[last] ?? 0);
+    return {
+      last, rev, shares, netDebt, minorities: Math.max(0, minorities),
+      inputs: {
+        revenue0: rev, years: 5, growthStart: Math.max(-0.1, Math.min(0.3, g0)), growthEnd: 0.03,
+        marginStart: (r.operating_margin ?? 15) / 100, marginEnd: (r.operating_margin ?? 15) / 100,
+        taxRate: (r.effective_tax_rate ?? 25) / 100, daPct: rev ? da / rev : 0.04, capexPct: rev ? capex / rev : 0.04,
+        nwcPct: 0.05, wacc: 0.085, terminalGrowth: 0.025, terminalMethod: "gordon", exitMultiple: p?.valuation?.ev_to_ebitda ?? 12,
+        netDebt, minorities: Math.max(0, minorities), shares, midYear: true,
+      } as DcfInputs,
+    };
+  }, [p, f]);
+
+  const [inp, setInp] = useState<DcfInputs | null>(null);
+  useEffect(() => { setInp(seed?.inputs ?? null); }, [seed]);
+  // WACC builder
+  const [w, setW] = useState({ rf: 0.042, beta: 1.0, erp: 0.05, kd: 0.05, tax: 0.25 });
+  useEffect(() => { if (p?.stats?.beta) setW((x) => ({ ...x, beta: Math.round(p.stats.beta * 100) / 100 })); }, [p?.stats?.beta]);
+  const ke = capm(w.rf, w.beta, w.erp);
+  // The DCF stays in the currency of the statements; only the result is converted, to be compared with the price.
+  const price = p?.price;
+  const fcur = f?.currency, qcur = p?.currency;
+  const fx = p?.fx?.from === fcur ? p?.fx : null;
+  const sameCcy = price == null || (!!fcur && fcur === qcur);
+  const toPrice: number | null = sameCcy ? 1 : fx?.per_share ?? null; // null = not comparable
+  const vsPrice = (v: number | null) => (v === null || toPrice === null ? null : upside(v * toPrice, price));
+  const mcap: number | null = p?.stats?.market_cap || null;
+  const mcapCcy = fx?.quote_currency ?? qcur; // market caps are in pounds even when the price is in pence
+  const mcapRate: number | null = !!fcur && fcur === qcur ? 1 : fx?.rate ?? null;
+  const equity = mcap !== null && mcapRate !== null ? mcap * mcapRate : NaN; // in the currency of the debt
+  const debt = f ? (f.statements.balance.TotalDebt?.[f.periods[f.periods.length - 1]] ?? 0) : 0;
+  const waccCalc = wacc({ equity, debt, ke, kd: w.kd, tax: w.tax });
+
+  const scenarios: Scenario[] = (panel.config?.scenarios as Scenario[]) ?? [];
+  const res = useMemo(() => (inp ? dcf(inp) : null), [inp]);
+  const dcfError = res?.error && !(inp!.shares > 0) && p?.stats?.shares_note ? `${res.error} (${p.stats.shares_note})` : res?.error;
+  if (prof.isLoading || fin.isLoading) return <Loading label="Loading fundamentals" />;
+  if (fin.isError && !fin.data) return <ErrorState error={fin.error} />;
+  if (!seed || !inp || !res) return <div className="empty">Valuation needs annual financial statements; none available for {symbol}.</div>;
+  const set = (k: keyof DcfInputs) => (v: number) => setInp({ ...inp, [k]: v });
+  const fxMissing = `exchange rate between ${fcur ?? "the unknown currency of the statements"} and ${mcapCcy ?? "the unknown currency of the price"} unavailable`;
+  /** A value per share: in the price currency first, then as computed in the currency of the statements. */
+  const perShare = (v: number | null) => v === null || !Number.isFinite(v) ? px(v) : toPrice === null ? `${px(v)} ${fcur ?? ""}`
+    : sameCcy ? px(v) : <>{px(v * toPrice)} {qcur} <span className="text-mute text-2xs">({px(v)} {fcur})</span></>;
+  const waccs = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => +(inp.wacc + d).toFixed(4));
+  const gs = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => +(inp.terminalGrowth + d).toFixed(4));
+  const grid = sensitivity(inp, waccs, gs);
+  const dps = p?.dividends?.trailing_rate ?? p?.dividends?.rate;
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="flex items-center gap-3 px-2 h-[22px] border-b border-line text-xs">
+        <span className="sym font-semibold">{symbol}</span><span className="truncate max-w-[200px]">{p?.name}</span>
+        <span className="text-mute">Price</span><span className="num">{px(price)} {qcur}</span>
+        <span className="text-mute">DCF value</span><span className="num text-amber text-sm" data-testid="dcf-value">{px(res.perShare)}{!sameCcy && Number.isFinite(res.perShare) && ` ${fcur ?? ""}`}</span>
+        {!sameCcy && toPrice !== null && Number.isFinite(res.perShare) && <span className="num text-amber text-sm" data-testid="dcf-converted">= {px(res.perShare * toPrice)} {qcur}</span>}
+        <span className={`num ${(vsPrice(res.perShare) ?? 0) >= 0 ? "up" : "down"}`} data-testid="dcf-upside">{pct(vsPrice(res.perShare))}</span>
+        {!sameCcy && toPrice !== null && <span className="text-mute text-2xs truncate" data-testid="fx-rate" title={`Statements in ${fcur}, price in ${qcur}. Rate: Yahoo Finance ${fx.pair ?? ""}`}>
+          {[fx.pair && `1 ${fx.quote_currency} = ${fmt(fx.rate, 4)} ${fcur} (${ts(fx.as_of)})`, fx.quote_currency !== qcur && `1 ${fx.quote_currency} = 100 ${qcur}`].filter(Boolean).join(" · ")}</span>}
+      </div>
+      {(dcfError || toPrice === null) && <div role="alert" className="px-2 text-xs text-down">
+        {dcfError && <div>{dcfError}</div>}
+        {toPrice === null && <div>Not compared with the price: {fxMissing}.</div>}
+      </div>}
+      {!p && <div className="px-2 text-2xs text-warn">Company page unavailable: valuation based on the statements only, no price to compare with.</div>}
+      <Tabs<Tab> tabs={[{ id: "dcf", label: "DCF" }, { id: "wacc", label: "WACC" }, { id: "sens", label: "Sensitivity" }, { id: "scen", label: "Scenarios" }, { id: "comps", label: "Comps" }, { id: "ddm", label: "DDM" }]} value={tab} onChange={setTab} />
+      <div className="flex-1 overflow-auto p-2 text-xs">
+        {tab === "dcf" && (
+          <div className="flex gap-3">
+            <div className="space-y-0.5 flex-none">
+              <div className="section-title">Assumptions</div>
+              <NumIn label="Forecast years" value={inp.years} onChange={set("years")} step={1} suffix="y" scale={1} />
+              <NumIn label="Revenue growth Y1" value={inp.growthStart} onChange={set("growthStart")} />
+              <NumIn label="Revenue growth Yn" value={inp.growthEnd} onChange={set("growthEnd")} />
+              <NumIn label="EBIT margin Y1" value={inp.marginStart} onChange={set("marginStart")} />
+              <NumIn label="EBIT margin Yn" value={inp.marginEnd} onChange={set("marginEnd")} />
+              <NumIn label="Tax rate" value={inp.taxRate} onChange={set("taxRate")} />
+              <NumIn label="D&A / revenue" value={inp.daPct} onChange={set("daPct")} />
+              <NumIn label="Capex / revenue" value={inp.capexPct} onChange={set("capexPct")} />
+              <NumIn label="ΔNWC / Δrevenue" value={inp.nwcPct} onChange={set("nwcPct")} title="Working-capital investment as a share of incremental revenue" />
+              <NumIn label="WACC" value={inp.wacc} onChange={set("wacc")} step={0.05} />
+              <label className="flex items-center gap-1"><span className="w-[118px] text-dim">Terminal value</span>
+                <select className="inp" value={inp.terminalMethod} onChange={(e) => setInp({ ...inp, terminalMethod: e.target.value as "gordon" | "exit" })}><option value="gordon">Gordon growth</option><option value="exit">Exit EV/EBITDA</option></select></label>
+              {inp.terminalMethod === "gordon" ? <NumIn label="Terminal growth" value={inp.terminalGrowth} onChange={set("terminalGrowth")} step={0.05} /> :
+                <NumIn label="Exit EV/EBITDA" value={inp.exitMultiple} onChange={set("exitMultiple")} step={0.5} suffix="x" scale={1} />}
+              <label className="flex items-center gap-1"><span className="w-[118px] text-dim">Mid-year discounting</span><input type="checkbox" checked={inp.midYear} onChange={(e) => setInp({ ...inp, midYear: e.target.checked })} /></label>
+              <div className="section-title mt-2">Equity bridge ({fcur})</div>
+              <NumIn label="Net debt" value={inp.netDebt} onChange={set("netDebt")} step={0.1} suffix="bn" scale={1e-9} dp={3} />
+              <NumIn label="Minorities" value={inp.minorities} onChange={set("minorities")} step={0.1} suffix="bn" scale={1e-9} dp={3} />
+              <NumIn label="Diluted shares" value={inp.shares} onChange={set("shares")} step={1} suffix="m" scale={1e-6} dp={1} />
+              <div className="flex gap-1 pt-1">
+                <button className="btn" onClick={() => setInp(seed.inputs)}>Reset to seed</button>
+                <button className="btn" onClick={() => { const n = prompt("Scenario name", `Scenario ${scenarios.length + 1}`); if (n) setCfg(panel.i, { scenarios: [...scenarios, { name: n, inputs: inp }] }); }}>Save scenario</button>
+              </div>
+              <div className="disclaimer max-w-[230px]">Seed = last FY {seed.last} (revenue {big(seed.rev)}), 3y avg growth, current margin{p?.stats?.shares_date ? `, shares at ${p.stats.shares_date}` : ""}. All editable.</div>
+              <LineSources src={f.line_sources} />
+            </div>
+            <div className="flex-1 min-w-0 space-y-2">
+              <table className="dt">
+                <thead><tr><th className="l">{fcur}</th>{res.rows.map((r) => <th key={r.year}>Y{r.year}</th>)}</tr></thead>
+                <tbody>
+                  {([["Revenue", "revenue"], ["Growth", "growth"], ["EBIT", "ebit"], ["EBIT margin", "margin"], ["NOPAT", "nopat"], ["+ D&A", "da"], ["− Capex", "capex"], ["− ΔNWC", "dNwc"], ["FCFF", "fcff"], ["Discount factor", "discount"], ["PV(FCFF)", "pv"]] as const).map(([l, k]) => (
+                    <tr key={k}><td className={`l ${k === "fcff" || k === "pv" ? "text-amber" : ""}`}>{l}</td>{res.rows.map((r) => <td key={r.year} className="num">{k === "growth" || k === "margin" ? pct(r[k] * 100, 1, false) : k === "discount" ? fmt(r[k], 3) : big(r[k])}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="grid grid-cols-2 gap-x-6">
+                <div className="kv">
+                  <div>Σ PV(FCFF)</div><div>{big(res.pvFcff)}</div>
+                  <div>Terminal value</div><div>{big(res.terminalValue)}</div>
+                  <div>PV(terminal value)</div><div>{big(res.pvTerminal)}</div>
+                  <div>TV share of EV</div><div className={res.tvShareOfEv > 0.75 ? "text-warn" : ""}>{pct(res.tvShareOfEv * 100, 1, false)}</div>
+                  <div>Enterprise value</div><div className="text-fg">{big(res.enterpriseValue)}</div>
+                </div>
+                <div className="kv">
+                  <div>− Net debt</div><div>{big(inp.netDebt)}</div>
+                  <div>− Minorities</div><div>{big(inp.minorities)}</div>
+                  <div>Equity value</div><div className="text-fg">{big(res.equityValue)}</div>
+                  <div>Value per share</div><div className="text-amber">{px(res.perShare)}</div>
+                  <div>{inp.terminalMethod === "gordon" ? "Implied exit EV/EBITDA" : "Implied perpetual growth"}</div>
+                  <div>{inp.terminalMethod === "gordon" ? (res.impliedExitMultiple ? fmt(res.impliedExitMultiple, 1) + "x" : NA) : pct((res.impliedPerpetualGrowth ?? NaN) * 100, 2, false)}</div>
+                </div>
+              </div>
+              <div className="disclaimer">Model output under YOUR assumptions — an estimate of intrinsic value, not a forecast of the future share price. FCFF = EBIT(1−t) + D&A − Capex − ΔNWC; TV Gordon = FCFF·(1+g)/(WACC−g).</div>
+            </div>
+          </div>
+        )}
+        {tab === "wacc" && (
+          <div className="max-w-[520px] space-y-1">
+            <div className="section-title">Cost of equity (CAPM) & WACC</div>
+            <NumIn label="Risk-free rate" value={w.rf} onChange={(v) => setW({ ...w, rf: v })} title="e.g. 10Y government yield in the cash-flow currency (see Fixed Income module)" />
+            <NumIn label="Beta" value={w.beta} onChange={(v) => setW({ ...w, beta: v })} step={0.05} suffix="" scale={1} />
+            <NumIn label="Equity risk premium" value={w.erp} onChange={(v) => setW({ ...w, erp: v })} />
+            <NumIn label="Pre-tax cost of debt" value={w.kd} onChange={(v) => setW({ ...w, kd: v })} />
+            <NumIn label="Tax rate" value={w.tax} onChange={(v) => setW({ ...w, tax: v })} />
+            <div className="kv mt-2">
+              <div>Cost of equity Ke = rf + β·ERP</div><div>{pct(ke * 100, 2, false)}</div>
+              <div>Equity (market cap)</div><div>{big(mcap)} {mcapCcy}{mcapCcy !== fcur && Number.isFinite(equity) && ` = ${big(equity)} ${fcur}`}</div>
+              <div>Debt (book, last FY)</div><div>{big(debt)} {fcur}</div>
+              <div>E / (D+E)</div><div>{pct((equity / (equity + debt)) * 100, 1, false)}</div>
+              <div className="text-amber">WACC</div><div className="text-amber">{pct(waccCalc * 100, 2, false)}</div>
+            </div>
+            {!Number.isFinite(equity) && <div className="text-warn" data-testid="wacc-missing">WACC not computed: {mcap === null ? "market cap unavailable" : fxMissing}.</div>}
+            <button className="btn btn-go mt-1" onClick={() => setInp({ ...inp, wacc: +waccCalc.toFixed(4) })} disabled={!Number.isFinite(waccCalc)}>Use this WACC in the DCF</button>
+            {!p?.stats?.beta && <div className="text-warn text-2xs">Beta unavailable from Yahoo: 1.00 is a neutral placeholder, enter your own.</div>}
+            <div className="disclaimer">Beta from Yahoo (5Y monthly vs local index). Equity at market value, debt at book value (proxy for market value).</div>
+          </div>
+        )}
+        {tab === "sens" && (
+          <div>
+            <div className="section-title">Value per share{!sameCcy && <span className="normal-case"> in {toPrice === null ? fcur : qcur}</span>} — WACC (rows) × terminal growth (columns)</div>
+            <table className="dt w-auto">
+              <thead><tr><th className="l">WACC \ g</th>{gs.map((g) => <th key={g}>{pct(g * 100, 2, false)}</th>)}</tr></thead>
+              <tbody>{waccs.map((wv, i) => (
+                <tr key={wv}><td className="l text-amber">{pct(wv * 100, 2, false)}</td>{grid[i].map((v, j) => {
+                  const u = vsPrice(v);
+                  return <td key={j} data-testid="sens-cell" className={`num ${i === 2 && j === 2 ? "text-amber font-semibold" : ""}`} style={{ background: u === null ? undefined : u >= 0 ? `rgba(38,214,123,${Math.min(0.35, Math.abs(u) / 150)})` : `rgba(255,77,77,${Math.min(0.35, Math.abs(u) / 150)})` }}>{v === null ? "n/a" : perShare(v)}</td>;
+                })}</tr>
+              ))}</tbody>
+            </table>
+            <div className="disclaimer mt-1">Shading = upside/downside vs current price. "n/a" where WACC ≤ g.</div>
+          </div>
+        )}
+        {tab === "scen" && (
+          <div>
+            {scenarios.length === 0 && <div className="empty">No saved scenario. Tune assumptions in the DCF tab and click "Save scenario" (e.g. Bear / Base / Bull).</div>}
+            {scenarios.length > 0 && (
+              <table className="dt">
+                <thead><tr><th className="l">Scenario</th><th>Growth Y1→Yn</th><th>Margin Y1→Yn</th><th>WACC</th><th>g / exit</th><th>EV</th><th>Per share</th><th>vs price</th><th></th></tr></thead>
+                <tbody>{scenarios.map((s, i) => {
+                  const r = dcf(s.inputs);
+                  return (
+                    <tr key={i}><td className="l text-amber">{s.name}</td>
+                      <td>{pct(s.inputs.growthStart * 100, 1, false)} → {pct(s.inputs.growthEnd * 100, 1, false)}</td>
+                      <td>{pct(s.inputs.marginStart * 100, 1, false)} → {pct(s.inputs.marginEnd * 100, 1, false)}</td>
+                      <td>{pct(s.inputs.wacc * 100, 2, false)}</td>
+                      <td>{s.inputs.terminalMethod === "gordon" ? pct(s.inputs.terminalGrowth * 100, 2, false) : fmt(s.inputs.exitMultiple, 1) + "x"}</td>
+                      <td className="num">{big(r.enterpriseValue)}</td><td className="num text-fg" data-testid="scenario-value">{perShare(r.perShare)}</td><td><span data-testid="scenario-upside" className={(vsPrice(r.perShare) ?? 0) >= 0 ? "up" : "down"}>{pct(vsPrice(r.perShare))}</span></td>
+                      <td><button className="icon-btn" onClick={() => setInp(s.inputs)} title="Load">↺</button><button className="icon-btn" onClick={() => setCfg(panel.i, { scenarios: scenarios.filter((_, k) => k !== i) })} title="Delete">✕</button></td></tr>
+                  );
+                })}</tbody>
+              </table>
+            )}
+          </div>
+        )}
+        {tab === "comps" && (peers.isLoading ? <Loading /> : peers.data ? (() => {
+          const others = peers.data.data.filter((x: any) => !x.is_subject);
+          const last = f.periods[f.periods.length - 1];
+          const eq = f.statements.balance.StockholdersEquity?.[last];
+          // Yahoo does not state the currency of its EPS: with two currencies, price / P/E gives it in the price currency,
+          // so the P/E method needs no conversion. Book value comes from the statements and does.
+          const pe = p?.valuation?.pe_ttm;
+          const eps = sameCcy ? p?.fundamentals_ttm?.eps_ttm ?? null : pe > 0 && pe < 200 ? price / pe : null;
+          const c = compsValuation({
+            eps, bookPerShare: eq && seed.shares ? eq / seed.shares : null,
+            ebitda: f.ratios[last]?.ebitda ?? null, netDebt: seed.netDebt, shares: seed.shares,
+            peerPE: others.map((x: any) => x.pe).filter(Boolean), peerPB: others.map((x: any) => x.pb).filter(Boolean), peerEvEbitda: [],
+          });
+          return (
+            <div className="space-y-2 max-w-[640px]">
+              <div className="section-title">Implied value from peer median multiples</div>
+              {c.medianPE === null && c.medianPB === null && <div className="text-warn">Peer multiples unavailable: Yahoo refuses the quotes that carry them.</div>}
+              <table className="dt w-auto"><thead><tr><th className="l">Method</th><th>Peer median</th><th>Subject metric</th><th>Implied value / share</th><th>vs price</th></tr></thead>
+                <tbody>
+                  <tr><td className="l">P/E (TTM)</td><td>{fmt(c.medianPE, 1)}x</td><td>EPS {fmt(eps)}{!sameCcy && eps !== null && ` ${qcur}`}</td><td className="num text-fg" data-testid="pe-value">{px(c.byPE)}{!sameCcy && c.byPE !== null && ` ${qcur}`}</td><td data-testid="pe-upside">{c.byPE && toPrice !== null ? pct(upside(c.byPE, price)) : NA}</td></tr>
+                  <tr><td className="l">P/B</td><td>{fmt(c.medianPB, 1)}x</td><td>BVPS {fmt(eq && seed.shares ? eq / seed.shares : null)}{!sameCcy && ` ${fcur ?? ""}`}</td><td className="num text-fg" data-testid="pb-value">{perShare(c.byPB)}</td><td data-testid="pb-upside">{pct(vsPrice(c.byPB))}</td></tr>
+                  <tr><td className="l">EV/EBITDA (subject: {fmt(p?.valuation?.ev_to_ebitda, 1)}x)</td><td colSpan={4} className="l text-mute">Peer EV/EBITDA not exposed by the free quote feed — use the Screener (EV/EBITDA filter) for sector comps.</td></tr>
+                </tbody></table>
+              <div className="text-dim">Peers: {others.map((x: any) => x.symbol).join(", ")}</div>
+              <div className="disclaimer">Peer multiples in their own currencies; P/E and P/B are currency-neutral ratios but accounting standards may differ. Negative or extreme multiples (&gt;200x) are excluded from the median.</div>
+            </div>
+          );
+        })() : <ErrorState error={peers.error} />)}
+        {tab === "ddm" && <Ddm dps={dps} price={price} cur={qcur ?? fcur} refused={!p || p.partial} />}
+      </div>
+      <PriceHistoryNote p={prof.data?.provenance} />
+    </div>
+  );
+}
+
+function Ddm({ dps, price, cur, refused }: { dps: number | null; price: number | null; cur: string; refused: boolean }) {
+  const [d0, setD0] = useState(dps ?? 1);
+  const [r, setR] = useState(0.08);
+  const [g, setG] = useState(0.03);
+  const [g1, setG1] = useState(0.07);
+  const [n, setN] = useState(5);
+  const v1 = ddmGordon(d0, r, g);
+  const v2 = ddmTwoStage(d0, r, g1, n, g);
+  return (
+    <div className="max-w-[520px] space-y-1">
+      <div className="section-title">Dividend discount model</div>
+      {!dps && <div className="text-warn">{refused ? "Dividend unavailable (Yahoo refuses company profiles)" : "No dividend reported by the source"}: enter D0 manually.</div>}
+      <NumIn label={`Last annual DPS (D0, ${cur})`} value={d0} onChange={setD0} step={0.01} suffix="" scale={1} />
+      <NumIn label="Required return r" value={r} onChange={setR} />
+      <NumIn label="Perpetual growth g" value={g} onChange={setG} />
+      <NumIn label="Stage-1 growth g1" value={g1} onChange={setG1} />
+      <NumIn label="Stage-1 years" value={n} onChange={(v) => setN(Math.max(1, Math.round(v)))} step={1} suffix="y" scale={1} />
+      <div className="kv mt-2">
+        <div>Gordon: D0(1+g)/(r−g)</div><div className="text-amber">{px(v1)} {Number.isFinite(v1) && price ? `(${pct(upside(v1, price))})` : ""}</div>
+        <div>Two-stage DDM</div><div className="text-amber">{px(v2)} {Number.isFinite(v2) && price ? `(${pct(upside(v2, price))})` : ""}</div>
+      </div>
+      <div className="disclaimer">Undefined when r ≤ g. Suitable for mature dividend payers only.</div>
+    </div>
+  );
+}
