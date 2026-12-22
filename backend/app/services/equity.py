@@ -91,6 +91,30 @@ def _match_periods(line: dict[str, float], periods: list[str]) -> dict[str, floa
     return out
 
 
+def dividend_per_share(rate: float | None, trailing: float | None, statement_cur: str | None,
+                       price_cur: str | None) -> dict | None:
+    """Annual dividend in the unit of the price. Yahoo publishes the trailing dividend in the currency of the statements
+    (Shell: USD) and the announced one in that of the listing (Shell: GBP), in pounds even when the price is in pence.
+    The trailing one is used only when both currencies are the same: converting it would also be wrong for ADRs."""
+    from app.services.portfolio import _quote_ccy_adjust
+
+    major, unit = _quote_ccy_adjust(price_cur, 1.0)
+    basis = "trailing" if trailing is not None and statement_cur == major else "announced"
+    published = trailing if basis == "trailing" else rate
+    if published is None:
+        return None
+    return {"amount": published / unit, "currency": price_cur, "basis": basis, "published": published,
+            "published_currency": major}
+
+
+def dcf_unsuited(industry: str | None) -> str | None:
+    """The activity (Yahoo's precise industry) when a DCF makes no sense: banks and insurers, whose debt is a raw
+    material. Other financial companies (payment networks, asset managers, brokers, exchanges) keep theirs."""
+    if industry and industry.startswith(("Banks", "Insurance")) and industry != "Insurance Brokers":
+        return industry
+    return None
+
+
 def compute_ratios(fund: dict) -> dict[str, dict[str, float | None]]:
     """Derive standard ratios per period from normalized statements (pure function, unit-tested).
 
@@ -239,6 +263,7 @@ async def profile(symbol: str) -> dict:
         "description": ap.get("longBusinessSummary"),
         "sector": ap.get("sector"),
         "industry": ap.get("industry"),
+        "dcf_unsuited": dcf_unsuited(ap.get("industry")),
         "country": ap.get("country"),
         "city": ap.get("city"),
         "website": ap.get("website"),
@@ -319,7 +344,10 @@ async def profile(symbol: str) -> dict:
     }
     if refusal:
         return await _partial_profile(data, fund, refusal)
-    data["fx"] = await _statement_fx((fund or {}).get("currency") or data["financial_currency"], data["currency"])
+    statement_cur = (fund or {}).get("currency") or data["financial_currency"]
+    data["fx"] = await _statement_fx(statement_cur, data["currency"])
+    data["dividends"]["per_share"] = dividend_per_share(data["dividends"]["rate"], data["dividends"]["trailing_rate"],
+                                                        statement_cur, data["currency"])
     p = Provenance(**YAHOO, timeliness=Timeliness.DELAYED, as_of=ts_to_dt(data["market_time"]),
                    currency=data["currency"], delay_minutes=data["delay_minutes"],
                    note="Statistics as published by Yahoo Finance (data vendors: Morningstar/S&P/LSEG). "
@@ -410,7 +438,7 @@ async def _partial_profile(data: dict, fund: dict | None, refusal: UpstreamError
             "ev_to_ebitda": multiple(ev, la["ebitda"]), "ev_to_revenue": multiple(ev, la["revenue"]),
             "fcf_yield": _pct(_div(la["fcf"], mcap)), "earnings_yield": _pct(_div(la["net_income"], mcap)),
         }
-    data |= {"partial": True, "unavailable": PROFILE_ONLY}
+    data |= {"partial": True, "unavailable": PROFILE_ONLY, "dcf_unsuited": await _sec_dcf_unsuited(symbol)}
     p = Provenance(**YAHOO, timeliness=Timeliness.DELAYED, as_of=ts_to_dt(data["market_time"]),
                    currency=data["currency"], delay_minutes=data["delay_minutes"],
                    note="Partial page: Yahoo refuses company profiles. Ratios computed by the terminal from the latest "
@@ -423,6 +451,22 @@ async def _partial_profile(data: dict, fund: dict | None, refusal: UpstreamError
     if p.status == Status.OK:
         p.status = Status.PARTIAL
     return envelope(data, p, [f"company profile: {refusal}"])
+
+
+# SEC activity codes: commercial and savings banks, insurers (without 6324 health plans and 6411 brokers)
+BANK_INSURANCE_SIC = {6021, 6022, 6029, 6035, 6036, 6311, 6321, 6331, 6351, 6361, 6399}
+
+
+async def _sec_dcf_unsuited(symbol: str) -> str | None:
+    """Same as ``dcf_unsuited`` from the SEC's activity code, when Yahoo refuses the profile (US listings only)."""
+    if not _us_listing(symbol):
+        return None
+    try:
+        info = await _cik_for(symbol)
+        sub = (await cached(f"sec:sub:{info['cik']}", 6 * 3600, lambda: sec.submissions(info["cik"])))[0]
+        return sub["sic_description"] if int(sub["sic"]) in BANK_INSURANCE_SIC else None
+    except Exception:  # unknown to the SEC, or SEC unavailable: the activity stays unknown
+        return None
 
 
 async def _latest_shares(symbol: str, fund: dict) -> tuple[float | None, str | None]:

@@ -97,6 +97,17 @@ describe("DDM & comps", () => {
 });
 
 describe("DCF with missing data", () => {
+  it.each([["marginStart", null], ["marginEnd", undefined], ["marginStart", NaN]])("gives no value at all when %s is %s", (k, v) => {
+    const r = dcf({ ...base, [k as string]: v });
+    expect(r.perShare).toBeNaN();
+    expect(r.enterpriseValue).toBeNaN();
+    expect(r.error).toMatch(/operating margin is missing/i);
+  });
+  it.each([0, -0.05])("accepts an operating margin of %s", (v) => {
+    const r = dcf({ ...base, marginStart: v, marginEnd: 0.2 });
+    expect(Number.isFinite(r.perShare)).toBe(true);
+    expect(r.error).toBeUndefined();
+  });
   it.each([null, undefined, NaN, 0])("gives no value at all when revenue is %s", (v) => {
     const r = dcf({ ...base, revenue0: v as number });
     expect(r.perShare).toBeNaN();

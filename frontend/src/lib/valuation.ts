@@ -85,15 +85,21 @@ export function gordon(cashflowNext: number, rate: number, growth: number): numb
   return cashflowNext / (rate - growth);
 }
 
+export const DCF_UNSUITED = "DCF non adapté aux banques et aux assurances";
+
+/** No value at all, and the reason why. */
+export function noDcf(error: string): DcfResult {
+  return {
+    rows: [], pvFcff: NaN, terminalValue: NaN, pvTerminal: NaN, enterpriseValue: NaN, equityValue: NaN, perShare: NaN,
+    tvShareOfEv: NaN, impliedExitMultiple: null, impliedPerpetualGrowth: null, error,
+  };
+}
+
 export function dcf(i: DcfInputs): DcfResult {
   const rows: DcfYear[] = [];
-  if (!(i.revenue0 > 0)) {
-    return {
-      rows, pvFcff: NaN, terminalValue: NaN, pvTerminal: NaN, enterpriseValue: NaN, equityValue: NaN, perShare: NaN,
-      tvShareOfEv: NaN, impliedExitMultiple: null, impliedPerpetualGrowth: null,
-      error: "DCF not computed: revenue is missing (or zero) in the latest annual statements.",
-    };
-  }
+  if (!(i.revenue0 > 0)) return noDcf("DCF not computed: revenue is missing (or zero) in the latest annual statements.");
+  if (!Number.isFinite(i.marginStart) || !Number.isFinite(i.marginEnd))
+    return noDcf("DCF not computed: the operating margin is missing in the latest annual statements. You can enter it under EBIT margin Y1 and EBIT margin Yn.");
   const n = Math.max(1, Math.round(i.years));
   const m = i.midYear ? 0.5 : 0;
   let rev = i.revenue0;

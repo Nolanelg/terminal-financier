@@ -20,11 +20,11 @@ const SCENARIO: DcfInputs = {
 
 const P = "2025-12-31";
 const prov = { source: "Yahoo Finance", source_id: "yahoo", fetched_at: "2026-12-22T00:00:00Z", timeliness: "historical", status: "ok", cached: false };
-const fin = (over: { revenue?: number | null; shares?: number; currency?: string; debt?: number } = {}) => ({
+const fin = (over: { revenue?: number | null; shares?: number; currency?: string; margin?: number | null; debt?: number } = {}) => ({
   provenance: prov, errors: [],
   data: {
     currency: over.currency ?? "EUR", periods: [P], line_sources: { TotalRevenue: "Yahoo Finance: cost of revenue + gross profit" },
-    ratios: { [P]: { revenue: over.revenue === undefined ? 1000 : over.revenue, operating_margin: 20, effective_tax_rate: 25, net_debt: 100, revenue_growth: 5 } },
+    ratios: { [P]: { revenue: over.revenue === undefined ? 1000 : over.revenue, operating_margin: over.margin === undefined ? 20 : over.margin, effective_tax_rate: 25, net_debt: 100, revenue_growth: 5 } },
     statements: { income: {}, cashflow: {}, balance: "shares" in over && !over.shares ? {} : { OrdinarySharesNumber: { [P]: over.shares ?? 10 }, StockholdersEquity: { [P]: 500 }, TotalDebt: { [P]: over.debt ?? 0 } } },
   },
 });
@@ -62,12 +62,12 @@ describe("Valuation panel", () => {
 
 const EURUSD = { from: "USD", price_currency: "EUR", quote_currency: "EUR", rate: 1.25, per_share: 0.8, pair: "EURUSD=X", as_of: 1797948067 };
 const GBPUSD = { from: "USD", price_currency: "GBp", quote_currency: "GBP", rate: 1.25, per_share: 80, pair: "GBPUSD=X", as_of: 1797948067 };
-type Over = { currency?: string; price?: number; fx?: unknown; mcap?: number | null; eps?: number; pe?: number };
+type Over = { shares?: number; dividends?: object; unsuited?: string | null; currency?: string; price?: number; fx?: unknown; mcap?: number | null; eps?: number; pe?: number };
 const profile = (o: Over = {}) => ({
   provenance: prov, errors: [],
   data: {
     name: "X", price: o.price ?? 100, currency: o.currency ?? "EUR", fx: o.fx,
-    stats: { market_cap: o.mcap === undefined ? 1000 : o.mcap }, valuation: { pe_ttm: o.pe }, fundamentals_ttm: { eps_ttm: o.eps }, dividends: {},
+    stats: { shares_outstanding: o.shares, market_cap: o.mcap === undefined ? 1000 : o.mcap }, valuation: { pe_ttm: o.pe }, fundamentals_ttm: { eps_ttm: o.eps }, dividends: o.dividends ?? {}, dcf_unsuited: o.unsuited ?? null,
   },
 });
 const num = (s: string | null | undefined) => Number((s ?? "").replace(/,/g, "").match(/-?\d+(\.\d+)?/)?.[0]);
@@ -188,6 +188,105 @@ describe("WACC tab", () => {
     expect(kv("E / (D+E)")).toBe("—");
     expect(button().disabled).toBe(true);
     expect(screen.getByTestId("wacc-missing").textContent).toMatch(message);
+  });
+});
+
+const d0 = () => screen.getByLabelText(/Last annual DPS/) as HTMLInputElement;
+describe("DDM tab", () => {
+  const open = (over: Over) => {
+    env["/financials"] = fin({ currency: "USD" });
+    env["/profile"] = profile(over);
+    render(<Valuation panel={panel} />);
+    fireEvent.click(screen.getByText("DDM", { selector: "button" }));
+  };
+  it("starts from the dividend in the unit of the price and says where it comes from", () => {
+    open({ currency: "GBp", price: 3795.5, fx: GBPUSD, dividends: { rate: 1.2, trailing_rate: 1.544,
+      per_share: { amount: 120, currency: "GBp", basis: "announced", published: 1.2, published_currency: "GBP" } } });
+    expect(kv("Gordon: D0(1+g)/(r−g)")).toMatch(/2,472\.00.*-34\.87%/); // 120 x 1.03 / 0.05
+    expect(text("d0-origin")).toMatch(/1\.20 GBP.*120\.00 GBp/);
+  });
+  it("keeps the trailing dividend when it is in the unit of the price", () => {
+    open({ currency: "USD", price: 343, dividends: { rate: 1.08, trailing_rate: 1.06,
+      per_share: { amount: 1.06, currency: "USD", basis: "trailing", published: 1.06, published_currency: "USD" } } });
+    expect(num(kv("Gordon: D0(1+g)/(r−g)"))).toBeCloseTo(1.06 * 1.03 / 0.05, 1);
+    expect(screen.queryByTestId("d0-origin")).toBeNull();
+  });
+  it("does not use a dividend in another unit when none can be compared", () => {
+    open({ currency: "GBp", price: 3795.5, fx: GBPUSD, dividends: { rate: null, trailing_rate: 1.544, per_share: null } });
+    expect(screen.getByText(/enter D0 manually/)).toBeTruthy();
+  });
+  it.each([
+    ["none is published", { per_share: null }],
+    ["it is zero", { per_share: { amount: 0, currency: "USD", basis: "trailing", published: 0, published_currency: "USD" } }],
+  ])("computes nothing until the dividend is entered when %s", (_, dividends) => {
+    open({ currency: "USD", dividends });
+    expect(kv("Gordon: D0(1+g)/(r−g)").trim()).toBe("—");
+    expect(kv("Two-stage DDM").trim()).toBe("—");
+    expect(screen.getByRole("status").textContent).toMatch(/dividend missing.*enter D0/i);
+    fireEvent.change(d0(), { target: { value: "2" } });
+    expect(num(kv("Gordon: D0(1+g)/(r−g)"))).toBeCloseTo(2 * 1.03 / 0.05, 2);
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.change(d0(), { target: { value: "" } });
+    expect(kv("Gordon: D0(1+g)/(r−g)").trim()).toBe("—");
+  });
+  it("does not keep the dividend of the previous company", () => {
+    env["/financials"] = fin({ currency: "USD" });
+    env["/AAPL/profile"] = profile({ currency: "USD", dividends: { per_share: { amount: 1.06, currency: "USD", basis: "trailing", published: 1.06, published_currency: "USD" } } });
+    env["/AMZN/profile"] = profile({ currency: "USD", dividends: { per_share: null } });
+    const at = (symbol: string) => ({ i: "p", type: "valuation", x: 0, y: 0, w: 1, h: 1, config: { symbol } }) as never;
+    const view = render(<Valuation panel={at("AAPL")} />);
+    fireEvent.click(screen.getByText("DDM", { selector: "button" }));
+    expect(d0().value).toBe("1.06");
+    view.rerender(<Valuation panel={at("AMZN")} />);
+    expect(d0().value).toBe("");
+    expect(kv("Gordon: D0(1+g)/(r−g)").trim()).toBe("—");
+  });
+});
+
+describe("Missing operating margin", () => {
+  it("is named and can be entered, never replaced by 15%", () => {
+    env["/financials"] = fin({ margin: null });
+    env["/profile"] = profile({ shares: 10 });
+    render(<Valuation panel={panel} />);
+    const y1 = screen.getByLabelText(/EBIT margin Y1/) as HTMLInputElement, yn = screen.getByLabelText(/EBIT margin Yn/) as HTMLInputElement;
+    expect([y1.value, yn.value]).toEqual(["", ""]);
+    expect(text("dcf-value")).toBe("—");
+    expect(screen.getByRole("alert").textContent).toMatch(/operating margin is missing.*EBIT margin/i);
+    fireEvent.change(y1, { target: { value: "20" } });
+    expect(text("dcf-value")).toBe("—"); // both ends of the path are needed
+    fireEvent.change(yn, { target: { value: "20" } });
+    expect(num(text("dcf-value"))).toBeGreaterThan(0);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.change(yn, { target: { value: "" } });
+    expect(text("dcf-value")).toBe("—"); // an emptied field is missing, not 0
+  });
+});
+
+describe("Banks and insurers", () => {
+  const MESSAGE = /DCF non adapté aux banques et aux assurances/;
+  it("show a message instead of a value, saved scenarios included", () => {
+    env["/financials"] = fin();
+    env["/profile"] = profile({ shares: 10, unsuited: "Banks - Diversified" });
+    render(<Valuation panel={{ ...(panel as object), config: { scenarios: [{ name: "Base", inputs: SCENARIO }] } } as never} />);
+    expect(text("dcf-value")).toBe("—");
+    expect(screen.getByRole("alert").textContent).toMatch(MESSAGE);
+    for (const tab of ["DCF", "Sensitivity", "Scenarios"]) {
+      fireEvent.click(screen.getByText(tab, { selector: "button" }));
+      expect(text("dcf-unsuited")).toMatch(/Banks - Diversified/);
+      expect(screen.queryByTestId("sens-cell")).toBeNull();
+      expect(screen.queryByTestId("scenario-value")).toBeNull();
+      expect(screen.queryByText("Enterprise value")).toBeNull();
+    }
+    fireEvent.click(screen.getByText("DDM", { selector: "button" }));
+    expect(screen.queryByTestId("dcf-unsuited")).toBeNull();
+    expect(screen.getByText("Two-stage DDM")).toBeTruthy();
+  });
+  it("other financial companies keep their DCF", () => {
+    env["/financials"] = fin();
+    env["/profile"] = profile({ shares: 10, unsuited: null });
+    render(<Valuation panel={panel} />);
+    expect(num(text("dcf-value"))).toBeGreaterThan(0);
+    expect(screen.queryByText(MESSAGE)).toBeNull();
   });
 });
 

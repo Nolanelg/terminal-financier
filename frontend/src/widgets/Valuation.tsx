@@ -9,18 +9,18 @@ import { PriceHistoryNote } from "@/components/ui/SourceBadge";
 import { LineSources } from "./LineSources";
 import { big, fmt, pct, px, ts, NA } from "@/lib/format";
 import { enc } from "@/lib/api";
-import { capm, compsValuation, dcf, ddmGordon, ddmTwoStage, sensitivity, upside, wacc, type DcfInputs } from "@/lib/valuation";
+import { capm, compsValuation, dcf, DCF_UNSUITED, ddmGordon, ddmTwoStage, noDcf, sensitivity, upside, wacc, type DcfInputs } from "@/lib/valuation";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Scenario = { name: string; inputs: DcfInputs };
 type Tab = "dcf" | "wacc" | "sens" | "scen" | "comps" | "ddm";
 
-function NumIn({ label, value, onChange, step = 0.1, suffix = "%", scale = 100, title, dp = 2 }: { label: string; value: number; onChange: (v: number) => void; step?: number; suffix?: string; scale?: number; title?: string; dp?: number }) {
+function NumIn({ label, value, onChange, step = 0.1, suffix = "%", scale = 100, title, dp = 2, blank }: { label: string; value: number; onChange: (v: number) => void; step?: number; suffix?: string; scale?: number; title?: string; dp?: number; blank?: boolean /* an emptied field is missing, not 0 */ }) {
   return (
     <label className="flex items-center gap-1 text-xs" title={title}>
       <span className="w-[118px] text-dim truncate">{label}</span>
       <input className="inp w-[70px] text-right" type="number" step={step} value={Number.isFinite(value) ? +(value * scale).toFixed(dp) : ""}
-        onChange={(e) => onChange(Number(e.target.value) / scale)} />
+        onChange={(e) => onChange(blank && e.target.value === "" ? NaN : Number(e.target.value) / scale)} />
       <span className="text-mute text-2xs w-[16px]">{suffix}</span>
     </label>
   );
@@ -56,7 +56,7 @@ export default function Valuation({ panel }: WidgetProps) {
       last, rev, shares, netDebt, minorities: Math.max(0, minorities),
       inputs: {
         revenue0: rev, years: 5, growthStart: Math.max(-0.1, Math.min(0.3, g0)), growthEnd: 0.03,
-        marginStart: (r.operating_margin ?? 15) / 100, marginEnd: (r.operating_margin ?? 15) / 100,
+        marginStart: (r.operating_margin ?? NaN) / 100, marginEnd: (r.operating_margin ?? NaN) / 100, // never a default margin
         taxRate: (r.effective_tax_rate ?? 25) / 100, daPct: rev ? da / rev : 0.04, capexPct: rev ? capex / rev : 0.04,
         nwcPct: 0.05, wacc: 0.085, terminalGrowth: 0.025, terminalMethod: "gordon", exitMultiple: p?.valuation?.ev_to_ebitda ?? 12,
         netDebt, minorities: Math.max(0, minorities), shares, midYear: true,
@@ -85,7 +85,8 @@ export default function Valuation({ panel }: WidgetProps) {
   const waccCalc = wacc({ equity, debt, ke, kd: w.kd, tax: w.tax });
 
   const scenarios: Scenario[] = (panel.config?.scenarios as Scenario[]) ?? [];
-  const res = useMemo(() => (inp ? dcf(inp) : null), [inp]);
+  const unsuited: string | null = p?.dcf_unsuited ?? null; // activity of a bank or an insurer
+  const res = useMemo(() => (inp ? (unsuited ? noDcf(DCF_UNSUITED) : dcf(inp)) : null), [inp, unsuited]);
   const dcfError = res?.error && !(inp!.shares > 0) && p?.stats?.shares_note ? `${res.error} (${p.stats.shares_note})` : res?.error;
   if (prof.isLoading || fin.isLoading) return <Loading label="Loading fundamentals" />;
   if (fin.isError && !fin.data) return <ErrorState error={fin.error} />;
@@ -98,7 +99,7 @@ export default function Valuation({ panel }: WidgetProps) {
   const waccs = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => +(inp.wacc + d).toFixed(4));
   const gs = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => +(inp.terminalGrowth + d).toFixed(4));
   const grid = sensitivity(inp, waccs, gs);
-  const dps = p?.dividends?.trailing_rate ?? p?.dividends?.rate;
+  const dividend: Dividend | null = p?.dividends?.per_share ?? null; // in the unit of the price
 
   return (
     <div className="flex flex-col h-full">
@@ -118,15 +119,17 @@ export default function Valuation({ panel }: WidgetProps) {
       {!p && <div className="px-2 text-2xs text-warn">Company page unavailable: valuation based on the statements only, no price to compare with.</div>}
       <Tabs<Tab> tabs={[{ id: "dcf", label: "DCF" }, { id: "wacc", label: "WACC" }, { id: "sens", label: "Sensitivity" }, { id: "scen", label: "Scenarios" }, { id: "comps", label: "Comps" }, { id: "ddm", label: "DDM" }]} value={tab} onChange={setTab} />
       <div className="flex-1 overflow-auto p-2 text-xs">
-        {tab === "dcf" && (
+        {unsuited && (tab === "dcf" || tab === "sens" || tab === "scen") && <div className="empty" data-testid="dcf-unsuited">
+          Activity: {unsuited}. Debt is the raw material of these companies, so free cash flow means little. See the Comps and DDM tabs instead.</div>}
+        {tab === "dcf" && !unsuited && (
           <div className="flex gap-3">
             <div className="space-y-0.5 flex-none">
               <div className="section-title">Assumptions</div>
               <NumIn label="Forecast years" value={inp.years} onChange={set("years")} step={1} suffix="y" scale={1} />
               <NumIn label="Revenue growth Y1" value={inp.growthStart} onChange={set("growthStart")} />
               <NumIn label="Revenue growth Yn" value={inp.growthEnd} onChange={set("growthEnd")} />
-              <NumIn label="EBIT margin Y1" value={inp.marginStart} onChange={set("marginStart")} />
-              <NumIn label="EBIT margin Yn" value={inp.marginEnd} onChange={set("marginEnd")} />
+              <NumIn label="EBIT margin Y1" value={inp.marginStart} onChange={set("marginStart")} blank />
+              <NumIn label="EBIT margin Yn" value={inp.marginEnd} onChange={set("marginEnd")} blank />
               <NumIn label="Tax rate" value={inp.taxRate} onChange={set("taxRate")} />
               <NumIn label="D&A / revenue" value={inp.daPct} onChange={set("daPct")} />
               <NumIn label="Capex / revenue" value={inp.capexPct} onChange={set("capexPct")} />
@@ -145,7 +148,7 @@ export default function Valuation({ panel }: WidgetProps) {
                 <button className="btn" onClick={() => setInp(seed.inputs)}>Reset to seed</button>
                 <button className="btn" onClick={() => { const n = prompt("Scenario name", `Scenario ${scenarios.length + 1}`); if (n) setCfg(panel.i, { scenarios: [...scenarios, { name: n, inputs: inp }] }); }}>Save scenario</button>
               </div>
-              <div className="disclaimer max-w-[230px]">Seed = last FY {seed.last} (revenue {big(seed.rev)}), 3y avg growth, current margin{p?.stats?.shares_date ? `, shares at ${p.stats.shares_date}` : ""}. All editable.</div>
+              <div className="disclaimer max-w-[230px]">Seed = last FY {seed.last} (revenue {big(seed.rev)}), 3y avg growth, {Number.isFinite(seed.inputs.marginStart) ? "current margin" : "margin missing"}{p?.stats?.shares_date ? `, shares at ${p.stats.shares_date}` : ""}. All editable.</div>
               <LineSources src={f.line_sources} />
             </div>
             <div className="flex-1 min-w-0 space-y-2">
@@ -194,12 +197,12 @@ export default function Valuation({ panel }: WidgetProps) {
               <div className="text-amber">WACC</div><div className="text-amber">{pct(waccCalc * 100, 2, false)}</div>
             </div>
             {!Number.isFinite(equity) && <div className="text-warn" data-testid="wacc-missing">WACC not computed: {mcap === null ? "market cap unavailable" : fxMissing}.</div>}
-            <button className="btn btn-go mt-1" onClick={() => setInp({ ...inp, wacc: +waccCalc.toFixed(4) })} disabled={!Number.isFinite(waccCalc)}>Use this WACC in the DCF</button>
+            <button className="btn btn-go mt-1" onClick={() => setInp({ ...inp, wacc: +waccCalc.toFixed(4) })} disabled={!Number.isFinite(waccCalc) || !!unsuited}>Use this WACC in the DCF</button>
             {!p?.stats?.beta && <div className="text-warn text-2xs">Beta unavailable from Yahoo: 1.00 is a neutral placeholder, enter your own.</div>}
             <div className="disclaimer">Beta from Yahoo (5Y monthly vs local index). Equity at market value, debt at book value (proxy for market value).</div>
           </div>
         )}
-        {tab === "sens" && (
+        {tab === "sens" && !unsuited && (
           <div>
             <div className="section-title">Value per share{!sameCcy && <span className="normal-case"> in {toPrice === null ? fcur : qcur}</span>} — WACC (rows) × terminal growth (columns)</div>
             <table className="dt w-auto">
@@ -214,7 +217,7 @@ export default function Valuation({ panel }: WidgetProps) {
             <div className="disclaimer mt-1">Shading = upside/downside vs current price. "n/a" where WACC ≤ g.</div>
           </div>
         )}
-        {tab === "scen" && (
+        {tab === "scen" && !unsuited && (
           <div>
             {scenarios.length === 0 && <div className="empty">No saved scenario. Tune assumptions in the DCF tab and click "Save scenario" (e.g. Bear / Base / Bull).</div>}
             {scenarios.length > 0 && (
@@ -225,7 +228,7 @@ export default function Valuation({ panel }: WidgetProps) {
                   return (
                     <tr key={i}><td className="l text-amber">{s.name}</td>
                       <td>{pct(s.inputs.growthStart * 100, 1, false)} → {pct(s.inputs.growthEnd * 100, 1, false)}</td>
-                      <td>{pct(s.inputs.marginStart * 100, 1, false)} → {pct(s.inputs.marginEnd * 100, 1, false)}</td>
+                      <td>{pct((s.inputs.marginStart ?? NaN) * 100, 1, false)} → {pct((s.inputs.marginEnd ?? NaN) * 100, 1, false)}</td>
                       <td>{pct(s.inputs.wacc * 100, 2, false)}</td>
                       <td>{s.inputs.terminalMethod === "gordon" ? pct(s.inputs.terminalGrowth * 100, 2, false) : fmt(s.inputs.exitMultiple, 1) + "x"}</td>
                       <td className="num">{big(r.enterpriseValue)}</td><td className="num text-fg" data-testid="scenario-value">{perShare(r.perShare)}</td><td><span data-testid="scenario-upside" className={(vsPrice(r.perShare) ?? 0) >= 0 ? "up" : "down"}>{pct(vsPrice(r.perShare))}</span></td>
@@ -264,26 +267,32 @@ export default function Valuation({ panel }: WidgetProps) {
             </div>
           );
         })() : <ErrorState error={peers.error} />)}
-        {tab === "ddm" && <Ddm dps={dps} price={price} cur={qcur ?? fcur} refused={!p || p.partial} />}
+        {tab === "ddm" && <Ddm key={symbol} dividend={dividend} price={price} cur={qcur ?? fcur} refused={!p || p.partial} />}
       </div>
       <PriceHistoryNote p={prof.data?.provenance} />
     </div>
   );
 }
 
-function Ddm({ dps, price, cur, refused }: { dps: number | null; price: number | null; cur: string; refused: boolean }) {
-  const [d0, setD0] = useState(dps ?? 1);
+interface Dividend { amount: number; currency: string; basis: "trailing" | "announced"; published: number; published_currency: string }
+
+function Ddm({ dividend, price, cur, refused }: { dividend: Dividend | null; price: number | null; cur: string; refused: boolean }) {
+  const dps = dividend?.amount;
+  const [d0, setD0] = useState(dps || NaN); // never a default dividend
   const [r, setR] = useState(0.08);
   const [g, setG] = useState(0.03);
   const [g1, setG1] = useState(0.07);
   const [n, setN] = useState(5);
-  const v1 = ddmGordon(d0, r, g);
-  const v2 = ddmTwoStage(d0, r, g1, n, g);
+  const v1 = d0 > 0 ? ddmGordon(d0, r, g) : NaN;
+  const v2 = d0 > 0 ? ddmTwoStage(d0, r, g1, n, g) : NaN;
   return (
     <div className="max-w-[520px] space-y-1">
       <div className="section-title">Dividend discount model</div>
-      {!dps && <div className="text-warn">{refused ? "Dividend unavailable (Yahoo refuses company profiles)" : "No dividend reported by the source"}: enter D0 manually.</div>}
-      <NumIn label={`Last annual DPS (D0, ${cur})`} value={d0} onChange={setD0} step={0.01} suffix="" scale={1} />
+      {!(d0 > 0) && <div className="text-warn" role="status">Dividend missing ({refused ? "Yahoo refuses company profiles" : "no dividend reported by the source"}): enter D0 manually to compute the DDM.</div>}
+      <NumIn label={`Last annual DPS (D0, ${cur})`} value={d0} onChange={setD0} step={0.01} suffix="" scale={1} blank />
+      {dividend && (dividend.basis === "announced" || dividend.published_currency !== dividend.currency) && <div className="text-mute text-2xs" data-testid="d0-origin">
+        D0 = {dividend.basis === "announced" ? "announced annual dividend" : "dividends of the last 12 months"} (Yahoo Finance): {fmt(dividend.published)} {dividend.published_currency}
+        {dividend.published_currency !== dividend.currency && ` = ${fmt(dividend.amount)} ${dividend.currency}`}</div>}
       <NumIn label="Required return r" value={r} onChange={setR} />
       <NumIn label="Perpetual growth g" value={g} onChange={setG} />
       <NumIn label="Stage-1 growth g1" value={g1} onChange={setG1} />
