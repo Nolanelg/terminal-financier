@@ -103,3 +103,77 @@ async def test_statements_survive_a_sec_failure(monkeypatch):
 def test_foreign_issuers_are_recognised(form, foreign):
     f = {"facts": {"us-gaap": gaap("Revenues", "USD", 1, 2, form=form)}}
     assert sec.extract_facts(f)["foreign_issuer"] is foreign
+
+
+class TestMissingYear:
+    """Arista: Yahoo gives no cost of revenue for the last year only, so the rebuilt revenue stops one year early."""
+
+    def yahoo_gives(self, monkeypatch, *operating, first=100, cur="USD"):
+        yahoo_returns(monkeypatch, series("CostOfRevenue", first * 0.6, None, cur=cur),
+                      series("GrossProfit", first * 0.4, 50, cur=cur), series("DilutedEPS", 1, 1, cur=cur),
+                      *([series("OperatingRevenue", *operating, cur=cur)] if operating else []))
+
+    async def revenue(self, symbol="AAPL"):
+        env = await equity.financials(symbol, "annual")
+        d = env["data"]
+        return d["statements"]["income"]["TotalRevenue"], d["line_sources"]["TotalRevenue"], env
+
+    async def test_comes_from_sec_and_is_labelled(self, monkeypatch):
+        self.yahoo_gives(monkeypatch, 100, 111)
+        sec_returns(monkeypatch, gaap("Revenues", "USD", 100.5, 110))
+        line, source, env = await self.revenue()
+        assert line == {P1: 100, P2: 110}  # SEC before OperatingRevenue, and the value already there is not replaced
+        assert source == f"Yahoo Finance: cost of revenue + gross profit; {P2} from SEC EDGAR: Revenues [USD]"
+        assert env["data"]["ratios"][P2]["revenue"] == 110
+        assert "SEC EDGAR" in env["provenance"]["source"] and P2 in env["provenance"]["note"]
+        assert (await self.revenue())[:2] == (line, source)  # the cached statements are not altered
+
+    @pytest.mark.parametrize("sec_first,expected", [(101, {P1: 100, P2: 110}), (101.1, {P1: 100})])
+    async def test_needs_a_common_year_within_one_percent(self, monkeypatch, sec_first, expected):
+        self.yahoo_gives(monkeypatch)
+        sec_returns(monkeypatch, gaap("Revenues", "USD", sec_first, 110))
+        assert (await self.revenue())[0] == expected
+
+    async def test_comes_from_operating_revenue_when_sec_disagrees(self, monkeypatch):
+        self.yahoo_gives(monkeypatch, 100, 111)
+        sec_returns(monkeypatch, gaap("Revenues", "USD", 125, 140))
+        line, source, env = await self.revenue()
+        assert line == {P1: 100, P2: 111}
+        assert source.endswith(f"; {P2} from Yahoo Finance: operating revenue")
+        assert "SEC" not in env["provenance"]["source"]
+
+    async def test_stays_empty_when_no_source_gives_the_same_figure(self, monkeypatch):
+        """Philip Morris: OperatingRevenue includes excise taxes (80.7 against 31.8 billion)."""
+        self.yahoo_gives(monkeypatch, 254, 280)
+        sec_returns(monkeypatch, gaap("Revenues", "USD", 125, 140))
+        line, source, env = await self.revenue()
+        assert line == {P1: 100}
+        assert source == "Yahoo Finance: cost of revenue + gross profit"
+        assert env["data"]["ratios"][P2]["revenue"] is None
+
+    async def test_stays_empty_without_a_common_year(self, monkeypatch):
+        self.yahoo_gives(monkeypatch, None, 111)
+        sec_returns(monkeypatch)
+        assert (await self.revenue())[0] == {P1: 100}
+
+    async def test_a_common_zero_proves_nothing(self, monkeypatch):
+        self.yahoo_gives(monkeypatch, 0, 111, first=0)
+        sec_returns(monkeypatch)
+        assert (await self.revenue())[0] == {P1: 0}
+
+    async def test_ignores_sec_values_in_another_currency(self, monkeypatch):
+        self.yahoo_gives(monkeypatch)
+        sec_returns(monkeypatch, gaap("Revenues", "CNY", 100, 110))
+        assert (await self.revenue())[0] == {P1: 100}
+
+    async def test_outside_the_us_only_operating_revenue_is_used(self, monkeypatch):
+        self.yahoo_gives(monkeypatch, 100, 111, cur="EUR")
+        sec_returns(monkeypatch, gaap("Revenues", "EUR", 100, 110))
+        assert (await self.revenue("MC.PA"))[0] == {P1: 100, P2: 111}
+
+    async def test_yahoos_own_line_is_completed_too(self, monkeypatch):
+        yahoo_returns(monkeypatch, series("TotalRevenue", None, 110), series("OperatingRevenue", 100, 110),
+                      series("DilutedEPS", 1, 1))
+        sec_returns(monkeypatch)
+        line, source, _ = await self.revenue()
+        assert line == {P1: 100, P2: 110} and source == f"Yahoo Finance; {P1} from Yahoo Finance: operating revenue"

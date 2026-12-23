@@ -181,7 +181,7 @@ export default function Valuation({ panel }: WidgetProps) {
                 <button className="btn" disabled={stale} onClick={() => { const n = prompt("Scenario name", `Scenario ${own.length + 1}`); if (n) setCfg(panel.i, { scenarios: [...scenarios, { name: n, symbol, inputs: inp }] }); }}>Save scenario</button>
               </div>
               <div className="disclaimer max-w-[230px]">Seed = last FY {seed.last} (revenue {big(seed.rev)}), 3y avg growth, {Number.isFinite(seed.inputs.marginStart) ? "current margin" : "margin missing"}{p?.stats?.shares_date ? `, shares at ${p.stats.shares_date}` : ""}. All editable.</div>
-              <LineSources src={f.line_sources} />
+              <div className="max-w-[230px] break-words"><LineSources src={f.line_sources} /></div>
             </div>
             <div className="flex-1 min-w-0 space-y-2">
               <table className="dt">

@@ -51,30 +51,62 @@ async def _yahoo_fundamentals(symbol: str, freq: str) -> tuple[dict, dict]:
 
 async def _fundamentals(symbol: str, freq: str) -> tuple[dict, dict]:
     """Yahoo statements; a revenue or diluted EPS line that Yahoo leaves empty is taken as a whole from SEC filings
-    (US listings only). ``line_sources`` names the origin of every line that is not Yahoo's own."""
+    (US listings only), and years missing from the revenue are completed (``_complete_years``). ``line_sources`` names
+    the origin of every line that is not Yahoo's own."""
     fund, meta = await _yahoo_fundamentals(symbol, freq)
     inc, sources = dict(fund["statements"]["income"]), dict(fund.get("line_sources") or {})
     fund = {**fund, "statements": {**fund["statements"], "income": inc}, "line_sources": sources}
     missing = [k for k in SEC_LINES if k not in inc]
-    if missing and fund["periods"] and _us_listing(symbol):
+    gaps = freq == "annual" and any(p not in inc.get("TotalRevenue", {}) for p in fund["periods"])
+    facts = None
+    if (missing or gaps) and fund["periods"] and _us_listing(symbol):
         try:
             facts = await _sec_extract(symbol, freq == "annual")
         except Exception:  # the statements stay usable without the SEC
-            facts = None
+            pass
         if facts:
             fund["foreign_issuer"] = facts.get("foreign_issuer", False)
             for k in missing:
-                line = _match_periods(facts["lines"].get(SEC_LINES[k], {}), fund["periods"])
-                concept = facts["concepts"].get(SEC_LINES[k], "")
-                if line and f"[{fund['currency']}" in concept:
-                    inc[k], sources[k] = line, f"SEC EDGAR: {concept}"
+                line, origin = _sec_line(facts, k, fund)
+                if line:
+                    inc[k], sources[k] = line, origin
     if "TotalRevenue" not in inc and "OperatingRevenue" in inc:
         inc["TotalRevenue"] = inc["OperatingRevenue"]
         sources["TotalRevenue"] = "Yahoo Finance: operating revenue (total revenue not provided, may differ)"
+    if gaps and "TotalRevenue" in inc:
+        others = [_sec_line(facts, "TotalRevenue", fund)] if facts else []
+        others.append((inc.get("OperatingRevenue", {}), "Yahoo Finance: operating revenue"))
+        inc["TotalRevenue"], added = _complete_years(inc["TotalRevenue"], fund["periods"], others)
+        if added:
+            sources["TotalRevenue"] = "; ".join([sources.get("TotalRevenue", "Yahoo Finance"), *added])
     return fund, meta
 
 
 SEC_LINES = {"TotalRevenue": "Revenue", "DilutedEPS": "EPSDiluted"}  # Yahoo line -> SEC line
+
+
+def _sec_line(facts: dict, key: str, fund: dict) -> tuple[dict[str, float], str]:
+    """A line filed with the SEC on the dates of the statements, and its origin; empty in another currency."""
+    concept = facts["concepts"].get(SEC_LINES[key], "")
+    if f"[{fund['currency']}" not in concept:
+        return {}, ""
+    return _match_periods(facts["lines"].get(SEC_LINES[key], {}), fund["periods"]), f"SEC EDGAR: {concept}"
+
+
+def _complete_years(line: dict[str, float], periods: list[str],
+                    others: list[tuple[dict[str, float], str]]) -> tuple[dict[str, float], list[str]]:
+    """Years missing from ``line``, taken from the first of the other sources that has them, only if that source gives
+    the same figure (within 1%) for a year of ``line``: a gap is better than a figure with another definition.
+    Existing values are never replaced. Also returns the origin of the years added."""
+    out, added = dict(line), []
+    for values, origin in others:
+        if not any(v and p in values and abs(values[p] - v) <= 0.01 * abs(v) for p, v in line.items()):
+            continue
+        years = [p for p in periods if p not in out and p in values]
+        if years:
+            out |= {p: values[p] for p in years}
+            added.append(f"{', '.join(years)} from {origin}")
+    return out, added
 
 
 def _us_listing(symbol: str) -> bool:
@@ -481,7 +513,7 @@ async def _latest_shares(symbol: str, fund: dict) -> tuple[float | None, str | N
 
 
 def _uses_sec(fund: dict | None) -> bool:
-    return any(s.startswith("SEC") for s in (fund or {}).get("line_sources", {}).values())
+    return any("SEC EDGAR" in s for s in (fund or {}).get("line_sources", {}).values())
 
 
 def _sources_note(fund: dict | None) -> str:
