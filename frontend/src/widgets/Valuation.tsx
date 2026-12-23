@@ -12,7 +12,7 @@ import { enc } from "@/lib/api";
 import { capm, compsValuation, dcf, DCF_UNSUITED, ddmGordon, ddmTwoStage, noDcf, sensitivity, upside, wacc, type DcfInputs } from "@/lib/valuation";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Scenario = { name: string; inputs: DcfInputs };
+type Scenario = { name: string; symbol?: string /* absent from the oldest ones */; inputs: DcfInputs };
 type Tab = "dcf" | "wacc" | "sens" | "scen" | "comps" | "ddm";
 
 function NumIn({ label, value, onChange, step = 0.1, suffix = "%", scale = 100, title, dp = 2, blank }: { label: string; value: number; onChange: (v: number) => void; step?: number; suffix?: string; scale?: number; title?: string; dp?: number; blank?: boolean /* an emptied field is missing, not 0 */ }) {
@@ -25,6 +25,10 @@ function NumIn({ label, value, onChange, step = 0.1, suffix = "%", scale = 100, 
     </label>
   );
 }
+
+/** An unknown net debt (empty field, or null once saved) is left out of the calculation, and the screen says so. */
+const debtKnown = (i: DcfInputs) => Number.isFinite(i.netDebt);
+const calcInputs = (i: DcfInputs): DcfInputs => (debtKnown(i) ? i : { ...i, netDebt: 0 });
 
 export default function Valuation({ panel }: WidgetProps) {
   const [symbol] = usePanelSymbol(panel);
@@ -50,10 +54,10 @@ export default function Valuation({ panel }: WidgetProps) {
     const g0 = growths.length ? growths.slice(-3).reduce((a, b) => a + b, 0) / Math.min(3, growths.length) / 100 : 0.05;
     // without the company profile, the share count comes from the statements (except ADRs: see shares_note)
     const shares = p?.stats?.shares_outstanding ?? (p?.stats?.shares_note ? NaN : r.shares_diluted ?? bal.OrdinarySharesNumber?.[last] ?? NaN);
-    const netDebt = r.net_debt ?? ((bal.TotalDebt?.[last] ?? 0) - (bal.CashCashEquivalentsAndShortTermInvestments?.[last] ?? 0));
+    const netDebt = r.net_debt ?? ((bal.TotalDebt?.[last] ?? NaN) - (bal.CashCashEquivalentsAndShortTermInvestments?.[last] ?? 0)); // never 0 when the debt is unknown
     const minorities = (bal.TotalEquityGrossMinorityInterest?.[last] ?? 0) - (bal.StockholdersEquity?.[last] ?? 0);
     return {
-      last, rev, shares, netDebt, minorities: Math.max(0, minorities),
+      last, rev, shares, netDebt, taxMissing: r.effective_tax_rate == null, minorities: Math.max(0, minorities),
       inputs: {
         revenue0: rev, years: 5, growthStart: Math.max(-0.1, Math.min(0.3, g0)), growthEnd: 0.03,
         marginStart: (r.operating_margin ?? NaN) / 100, marginEnd: (r.operating_margin ?? NaN) / 100, // never a default margin
@@ -81,12 +85,12 @@ export default function Valuation({ panel }: WidgetProps) {
   const mcapCcy = fx?.quote_currency ?? qcur; // market caps are in pounds even when the price is in pence
   const mcapRate: number | null = !!fcur && fcur === qcur ? 1 : fx?.rate ?? null;
   const equity = mcap !== null && mcapRate !== null ? mcap * mcapRate : NaN; // in the currency of the debt
-  const debt = f ? (f.statements.balance.TotalDebt?.[f.periods[f.periods.length - 1]] ?? 0) : 0;
+  const debt = f ? (f.statements.balance.TotalDebt?.[f.periods[f.periods.length - 1]] ?? NaN) : NaN;
   const waccCalc = wacc({ equity, debt, ke, kd: w.kd, tax: w.tax });
 
   const scenarios: Scenario[] = (panel.config?.scenarios as Scenario[]) ?? [];
   const unsuited: string | null = p?.dcf_unsuited ?? null; // activity of a bank or an insurer
-  const res = useMemo(() => (inp ? (unsuited ? noDcf(DCF_UNSUITED) : dcf(inp)) : null), [inp, unsuited]);
+  const res = useMemo(() => (inp ? (unsuited ? noDcf(DCF_UNSUITED) : dcf(calcInputs(inp))) : null), [inp, unsuited]);
   const dcfError = res?.error && !(inp!.shares > 0) && p?.stats?.shares_note ? `${res.error} (${p.stats.shares_note})` : res?.error;
   if (prof.isLoading || fin.isLoading) return <Loading label="Loading fundamentals" />;
   if (fin.isError && !fin.data) return <ErrorState error={fin.error} />;
@@ -98,8 +102,29 @@ export default function Valuation({ panel }: WidgetProps) {
     : sameCcy ? px(v) : <>{px(v * toPrice)} {qcur} <span className="text-mute text-2xs">({px(v)} {fcur})</span></>;
   const waccs = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => +(inp.wacc + d).toFixed(4));
   const gs = [-0.01, -0.005, 0, 0.005, 0.01].map((d) => +(inp.terminalGrowth + d).toFixed(4));
-  const grid = sensitivity(inp, waccs, gs);
+  const grid = sensitivity(calcInputs(inp), waccs, gs);
   const dividend: Dividend | null = p?.dividends?.per_share ?? null; // in the unit of the price
+  const stale = fin.isPlaceholderData || prof.isPlaceholderData; // still the figures of the previous stock
+  const own = scenarios.filter((s) => s.symbol === symbol), unknown = scenarios.filter((s) => !s.symbol);
+  /** Without a ticker, neither the currency nor the price to compare with is known. */
+  const scenarioTable = (list: Scenario[], known: boolean) => (
+    <table className="dt">
+      <thead><tr><th className="l">Scenario</th><th>Growth Y1→Yn</th><th>Margin Y1→Yn</th><th>WACC</th><th>g / exit</th><th>EV</th><th>Per share</th><th>vs price</th><th></th></tr></thead>
+      <tbody>{list.map((s, i) => {
+        const r = dcf(calcInputs(s.inputs));
+        const gap = known ? vsPrice(r.perShare) : null;
+        return (
+          <tr key={i}><td className="l text-amber">{s.name}</td>
+            <td>{pct(s.inputs.growthStart * 100, 1, false)} → {pct(s.inputs.growthEnd * 100, 1, false)}</td>
+            <td>{pct((s.inputs.marginStart ?? NaN) * 100, 1, false)} → {pct((s.inputs.marginEnd ?? NaN) * 100, 1, false)}</td>
+            <td>{pct(s.inputs.wacc * 100, 2, false)}</td>
+            <td>{s.inputs.terminalMethod === "gordon" ? pct(s.inputs.terminalGrowth * 100, 2, false) : fmt(s.inputs.exitMultiple, 1) + "x"}</td>
+            <td className="num">{big(r.enterpriseValue)}</td><td className="num text-fg" data-testid="scenario-value">{known ? perShare(r.perShare) : px(r.perShare)}{!debtKnown(s.inputs) && <span className="text-warn text-2xs"> debt unknown</span>}</td><td><span data-testid="scenario-upside" className={(gap ?? 0) >= 0 ? "up" : "down"}>{pct(gap)}</span></td>
+            <td>{known && <button className="icon-btn" onClick={() => setInp(s.inputs)} title="Load">↺</button>}<button className="icon-btn" onClick={() => setCfg(panel.i, { scenarios: scenarios.filter((x) => x !== s) })} title="Delete">✕</button></td></tr>
+        );
+      })}</tbody>
+    </table>
+  );
 
   return (
     <div className="flex flex-col h-full">
@@ -117,6 +142,8 @@ export default function Valuation({ panel }: WidgetProps) {
         {toPrice === null && <div>Not compared with the price: {fxMissing}.</div>}
       </div>}
       {!p && <div className="px-2 text-2xs text-warn">Company page unavailable: valuation based on the statements only, no price to compare with.</div>}
+      {!unsuited && !debtKnown(inp) && <div className="px-2 text-xs text-warn" data-testid="debt-unknown">
+        Debt unknown: missing in the latest annual statements. The value per share counts neither debt nor cash: treat it with caution until you enter Net debt in the DCF tab.</div>}
       <Tabs<Tab> tabs={[{ id: "dcf", label: "DCF" }, { id: "wacc", label: "WACC" }, { id: "sens", label: "Sensitivity" }, { id: "scen", label: "Scenarios" }, { id: "comps", label: "Comps" }, { id: "ddm", label: "DDM" }]} value={tab} onChange={setTab} />
       <div className="flex-1 overflow-auto p-2 text-xs">
         {unsuited && (tab === "dcf" || tab === "sens" || tab === "scen") && <div className="empty" data-testid="dcf-unsuited">
@@ -131,6 +158,8 @@ export default function Valuation({ panel }: WidgetProps) {
               <NumIn label="EBIT margin Y1" value={inp.marginStart} onChange={set("marginStart")} blank />
               <NumIn label="EBIT margin Yn" value={inp.marginEnd} onChange={set("marginEnd")} blank />
               <NumIn label="Tax rate" value={inp.taxRate} onChange={set("taxRate")} />
+              {seed.taxMissing && inp.taxRate === seed.inputs.taxRate && <div className="text-warn text-2xs max-w-[230px]" data-testid="tax-default">
+                {pct(inp.taxRate * 100, 0, false)} is a default assumption, not company data: the tax rate is missing in the latest annual statements.</div>}
               <NumIn label="D&A / revenue" value={inp.daPct} onChange={set("daPct")} />
               <NumIn label="Capex / revenue" value={inp.capexPct} onChange={set("capexPct")} />
               <NumIn label="ΔNWC / Δrevenue" value={inp.nwcPct} onChange={set("nwcPct")} title="Working-capital investment as a share of incremental revenue" />
@@ -141,12 +170,12 @@ export default function Valuation({ panel }: WidgetProps) {
                 <NumIn label="Exit EV/EBITDA" value={inp.exitMultiple} onChange={set("exitMultiple")} step={0.5} suffix="x" scale={1} />}
               <label className="flex items-center gap-1"><span className="w-[118px] text-dim">Mid-year discounting</span><input type="checkbox" checked={inp.midYear} onChange={(e) => setInp({ ...inp, midYear: e.target.checked })} /></label>
               <div className="section-title mt-2">Equity bridge ({fcur})</div>
-              <NumIn label="Net debt" value={inp.netDebt} onChange={set("netDebt")} step={0.1} suffix="bn" scale={1e-9} dp={3} />
+              <NumIn label="Net debt" value={inp.netDebt} onChange={set("netDebt")} step={0.1} suffix="bn" scale={1e-9} dp={3} blank />
               <NumIn label="Minorities" value={inp.minorities} onChange={set("minorities")} step={0.1} suffix="bn" scale={1e-9} dp={3} />
               <NumIn label="Diluted shares" value={inp.shares} onChange={set("shares")} step={1} suffix="m" scale={1e-6} dp={1} />
               <div className="flex gap-1 pt-1">
                 <button className="btn" onClick={() => setInp(seed.inputs)}>Reset to seed</button>
-                <button className="btn" onClick={() => { const n = prompt("Scenario name", `Scenario ${scenarios.length + 1}`); if (n) setCfg(panel.i, { scenarios: [...scenarios, { name: n, inputs: inp }] }); }}>Save scenario</button>
+                <button className="btn" disabled={stale} onClick={() => { const n = prompt("Scenario name", `Scenario ${own.length + 1}`); if (n) setCfg(panel.i, { scenarios: [...scenarios, { name: n, symbol, inputs: inp }] }); }}>Save scenario</button>
               </div>
               <div className="disclaimer max-w-[230px]">Seed = last FY {seed.last} (revenue {big(seed.rev)}), 3y avg growth, {Number.isFinite(seed.inputs.marginStart) ? "current margin" : "margin missing"}{p?.stats?.shares_date ? `, shares at ${p.stats.shares_date}` : ""}. All editable.</div>
               <LineSources src={f.line_sources} />
@@ -196,7 +225,8 @@ export default function Valuation({ panel }: WidgetProps) {
               <div>E / (D+E)</div><div>{pct((equity / (equity + debt)) * 100, 1, false)}</div>
               <div className="text-amber">WACC</div><div className="text-amber">{pct(waccCalc * 100, 2, false)}</div>
             </div>
-            {!Number.isFinite(equity) && <div className="text-warn" data-testid="wacc-missing">WACC not computed: {mcap === null ? "market cap unavailable" : fxMissing}.</div>}
+            {!(Number.isFinite(equity) && Number.isFinite(debt)) && <div className="text-warn" data-testid="wacc-missing">WACC not computed: {[!Number.isFinite(equity) && (mcap === null ? "market cap unavailable" : fxMissing),
+              !Number.isFinite(debt) && "debt unknown (missing in the latest annual statements)"].filter(Boolean).join("; ")}.</div>}
             <button className="btn btn-go mt-1" onClick={() => setInp({ ...inp, wacc: +waccCalc.toFixed(4) })} disabled={!Number.isFinite(waccCalc) || !!unsuited}>Use this WACC in the DCF</button>
             {!p?.stats?.beta && <div className="text-warn text-2xs">Beta unavailable from Yahoo: 1.00 is a neutral placeholder, enter your own.</div>}
             <div className="disclaimer">Beta from Yahoo (5Y monthly vs local index). Equity at market value, debt at book value (proxy for market value).</div>
@@ -219,24 +249,13 @@ export default function Valuation({ panel }: WidgetProps) {
         )}
         {tab === "scen" && !unsuited && (
           <div>
-            {scenarios.length === 0 && <div className="empty">No saved scenario. Tune assumptions in the DCF tab and click "Save scenario" (e.g. Bear / Base / Bull).</div>}
-            {scenarios.length > 0 && (
-              <table className="dt">
-                <thead><tr><th className="l">Scenario</th><th>Growth Y1→Yn</th><th>Margin Y1→Yn</th><th>WACC</th><th>g / exit</th><th>EV</th><th>Per share</th><th>vs price</th><th></th></tr></thead>
-                <tbody>{scenarios.map((s, i) => {
-                  const r = dcf(s.inputs);
-                  return (
-                    <tr key={i}><td className="l text-amber">{s.name}</td>
-                      <td>{pct(s.inputs.growthStart * 100, 1, false)} → {pct(s.inputs.growthEnd * 100, 1, false)}</td>
-                      <td>{pct((s.inputs.marginStart ?? NaN) * 100, 1, false)} → {pct((s.inputs.marginEnd ?? NaN) * 100, 1, false)}</td>
-                      <td>{pct(s.inputs.wacc * 100, 2, false)}</td>
-                      <td>{s.inputs.terminalMethod === "gordon" ? pct(s.inputs.terminalGrowth * 100, 2, false) : fmt(s.inputs.exitMultiple, 1) + "x"}</td>
-                      <td className="num">{big(r.enterpriseValue)}</td><td className="num text-fg" data-testid="scenario-value">{perShare(r.perShare)}</td><td><span data-testid="scenario-upside" className={(vsPrice(r.perShare) ?? 0) >= 0 ? "up" : "down"}>{pct(vsPrice(r.perShare))}</span></td>
-                      <td><button className="icon-btn" onClick={() => setInp(s.inputs)} title="Load">↺</button><button className="icon-btn" onClick={() => setCfg(panel.i, { scenarios: scenarios.filter((_, k) => k !== i) })} title="Delete">✕</button></td></tr>
-                  );
-                })}</tbody>
-              </table>
-            )}
+            {own.length === 0 && <div className="empty">No saved scenario for {symbol}. Tune assumptions in the DCF tab and click "Save scenario" (e.g. Bear / Base / Bull).</div>}
+            {own.length > 0 && scenarioTable(own, true)}
+            {unknown.length > 0 && <div className="mt-3" data-testid="scenarios-unknown">
+              <div className="section-title"><span className="normal-case">Action inconnue</span></div>
+              <div className="text-warn">Saved before scenarios kept their ticker: the stock and its currency are unknown, so they are not compared with the price.</div>
+              {scenarioTable(unknown, false)}
+            </div>}
           </div>
         )}
         {tab === "comps" && (peers.isLoading ? <Loading /> : peers.data ? (() => {
@@ -249,7 +268,7 @@ export default function Valuation({ panel }: WidgetProps) {
           const eps = sameCcy ? p?.fundamentals_ttm?.eps_ttm ?? null : pe > 0 && pe < 200 ? price / pe : null;
           const c = compsValuation({
             eps, bookPerShare: eq && seed.shares ? eq / seed.shares : null,
-            ebitda: f.ratios[last]?.ebitda ?? null, netDebt: seed.netDebt, shares: seed.shares,
+            ebitda: f.ratios[last]?.ebitda ?? null, netDebt: Number.isFinite(seed.netDebt) ? seed.netDebt : null, shares: seed.shares,
             peerPE: others.map((x: any) => x.pe).filter(Boolean), peerPB: others.map((x: any) => x.pb).filter(Boolean), peerEvEbitda: [],
           });
           return (

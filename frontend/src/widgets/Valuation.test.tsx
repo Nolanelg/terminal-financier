@@ -1,17 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 const env: Record<string, unknown> = {};
 vi.mock("@/lib/hooks", () => ({
   useEnv: (path: string | null) => {
     const key = Object.keys(env).find((k) => path?.includes(k));
     const data = key ? env[key] : undefined;
-    return { data, isLoading: false, isError: !!path && !data, error: new Error("HTTP 429"), refetch: () => {} };
+    return { data, isLoading: false, isPlaceholderData: !!env.placeholder, isError: !!path && !data, error: new Error("HTTP 429"), refetch: () => {} };
   },
 }));
 import Valuation from "./Valuation";
 import Security from "./Security";
 import { dcf, type DcfInputs } from "@/lib/valuation";
+import { useTerminal } from "@/state/store";
 
 const SCENARIO: DcfInputs = {
   revenue0: 1000, years: 5, growthStart: 0.04, growthEnd: 0.03, marginStart: 0.2, marginEnd: 0.2, taxRate: 0.25, daPct: 0.04, capexPct: 0.04,
@@ -20,12 +21,12 @@ const SCENARIO: DcfInputs = {
 
 const P = "2025-12-31";
 const prov = { source: "Yahoo Finance", source_id: "yahoo", fetched_at: "2026-12-22T00:00:00Z", timeliness: "historical", status: "ok", cached: false };
-const fin = (over: { revenue?: number | null; shares?: number; currency?: string; margin?: number | null; debt?: number } = {}) => ({
+const fin = (over: { revenue?: number | null; shares?: number; currency?: string; margin?: number | null; tax?: number | null; netDebt?: number | null; debt?: number | null } = {}) => ({
   provenance: prov, errors: [],
   data: {
     currency: over.currency ?? "EUR", periods: [P], line_sources: { TotalRevenue: "Yahoo Finance: cost of revenue + gross profit" },
-    ratios: { [P]: { revenue: over.revenue === undefined ? 1000 : over.revenue, operating_margin: over.margin === undefined ? 20 : over.margin, effective_tax_rate: 25, net_debt: 100, revenue_growth: 5 } },
-    statements: { income: {}, cashflow: {}, balance: "shares" in over && !over.shares ? {} : { OrdinarySharesNumber: { [P]: over.shares ?? 10 }, StockholdersEquity: { [P]: 500 }, TotalDebt: { [P]: over.debt ?? 0 } } },
+    ratios: { [P]: { revenue: over.revenue === undefined ? 1000 : over.revenue, operating_margin: over.margin === undefined ? 20 : over.margin, effective_tax_rate: over.tax === undefined ? 25 : over.tax, net_debt: over.netDebt === undefined ? 100 : over.netDebt, revenue_growth: 5 } },
+    statements: { income: {}, cashflow: {}, balance: "shares" in over && !over.shares ? {} : { OrdinarySharesNumber: { [P]: over.shares ?? 10 }, StockholdersEquity: { [P]: 500 }, ...(over.debt === null ? {} : { TotalDebt: { [P]: over.debt ?? 0 } }) } },
   },
 });
 const panel = { i: "p", type: "valuation", x: 0, y: 0, w: 1, h: 1, config: {} } as never;
@@ -102,7 +103,7 @@ describe("Valuation panel with statements and price in two currencies", () => {
     env["/financials"] = fin({ currency: "USD" });
     env["/profile"] = profile({ fx: { ...EURUSD, rate: null, per_share: null, as_of: null } });
     env["/peers"] = { provenance: prov, errors: [], data: [{ symbol: "Z", pe: 10, pb: 2 }] };
-    const withScenario = { ...(panel as object), config: { scenarios: [{ name: "Base", inputs: SCENARIO }] } } as never;
+    const withScenario = { ...(panel as object), config: { scenarios: [{ name: "Base", symbol: "AAPL", inputs: SCENARIO }] } } as never;
     render(<Valuation panel={withScenario} />);
     expect(text("dcf-value")).toMatch(/^\d.*USD/);
     expect(text("dcf-upside")).toBe("—");
@@ -118,7 +119,7 @@ describe("Valuation panel with statements and price in two currencies", () => {
   it("converts the sensitivity grid and the scenarios", () => {
     env["/financials"] = fin({ currency: "USD" });
     env["/profile"] = profile({ fx: EURUSD });
-    const withScenario = { ...(panel as object), config: { scenarios: [{ name: "Base", inputs: SCENARIO }] } } as never;
+    const withScenario = { ...(panel as object), config: { scenarios: [{ name: "Base", symbol: "AAPL", inputs: SCENARIO }] } } as never;
     render(<Valuation panel={withScenario} />);
     const eur = num(text("dcf-converted"));
     fireEvent.click(screen.getByText("Sensitivity"));
@@ -259,6 +260,144 @@ describe("Missing operating margin", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.change(yn, { target: { value: "" } });
     expect(text("dcf-value")).toBe("—"); // an emptied field is missing, not 0
+  });
+});
+
+const field = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement;
+const openTab = (name: string) => fireEvent.click(screen.getByText(name, { selector: "button" }));
+
+describe("Missing tax rate", () => {
+  it("keeps 25% but says it is an assumption, until it is changed", () => {
+    env["/financials"] = fin({ tax: null });
+    env["/profile"] = profile({ shares: 10 });
+    render(<Valuation panel={panel} />);
+    expect(field(/Tax rate/).value).toBe("25");
+    expect(num(text("dcf-value"))).toBeGreaterThan(0);
+    expect(text("tax-default")).toMatch(/default assumption.*not company data/i);
+    fireEvent.change(field(/Tax rate/), { target: { value: "21" } });
+    expect(screen.queryByTestId("tax-default")).toBeNull();
+    fireEvent.click(screen.getByText("Reset to seed"));
+    expect(screen.getByTestId("tax-default")).toBeTruthy();
+  });
+  it("says nothing when the company's own rate is 25%", () => {
+    env["/financials"] = fin({ tax: 25 });
+    env["/profile"] = profile({ shares: 10 });
+    render(<Valuation panel={panel} />);
+    expect(field(/Tax rate/).value).toBe("25");
+    expect(screen.queryByTestId("tax-default")).toBeNull();
+  });
+});
+
+describe("Unknown debt", () => {
+  const open = (over: Parameters<typeof fin>[0], config = {}) => {
+    env["/financials"] = fin(over);
+    env["/profile"] = profile({ shares: 10 });
+    env["/peers"] = { provenance: prov, errors: [], data: [{ symbol: "Z", pe: 10, pb: 1 }] };
+    render(<Valuation panel={{ ...(panel as object), config } as never} />);
+  };
+  const UNKNOWN = { netDebt: null, debt: null };
+  it("is not shown as zero, and the value comes with a warning until the debt is entered", () => {
+    open(UNKNOWN);
+    expect(field(/Net debt/).value).toBe("");
+    expect(kv("− Net debt")).toBe("—");
+    const without = num(text("dcf-value"));
+    expect(without).toBeGreaterThan(0);
+    expect(text("debt-unknown")).toMatch(/debt unknown.*neither debt nor cash.*caution.*Net debt/i);
+    fireEvent.change(field(/Net debt/), { target: { value: "0.000001" } }); // in billions: 1,000
+    expect(screen.queryByTestId("debt-unknown")).toBeNull();
+    expect(num(text("dcf-value"))).toBeCloseTo(without - 1000 / 10, 1);
+    fireEvent.change(field(/Net debt/), { target: { value: "" } });
+    expect(screen.getByTestId("debt-unknown")).toBeTruthy(); // an emptied field is unknown, not 0
+    fireEvent.change(field(/Net debt/), { target: { value: "0" } });
+    expect(screen.queryByTestId("debt-unknown")).toBeNull();
+  });
+  it.each([
+    ["net debt and debt are really zero", { netDebt: 0, debt: 0 }],
+    ["only the cash is missing and the debt is really zero", { netDebt: null, debt: 0 }],
+  ])("gives no warning when %s", (_, over) => {
+    open(over);
+    expect(screen.queryByTestId("debt-unknown")).toBeNull();
+    expect(field(/Net debt/).value).toBe("0");
+    openTab("WACC");
+    expect(kv("E / (D+E)")).toBe("100.0%");
+    expect(screen.queryByTestId("wacc-missing")).toBeNull();
+  });
+  it("gives no WACC, and does not show the debt as zero there", () => {
+    open(UNKNOWN);
+    openTab("WACC");
+    expect(kv("Debt (book, last FY)")).toMatch(/^—/);
+    expect(kv("E / (D+E)")).toBe("—");
+    expect(kv("WACC")).toBe("—");
+    expect((screen.getByText(/Use this WACC/) as HTMLButtonElement).disabled).toBe(true);
+    expect(text("wacc-missing")).toMatch(/debt.*unknown/i);
+  });
+  it("keeps the warning in the other tabs, whose values stay available", () => {
+    open(UNKNOWN);
+    const value = num(text("dcf-value"));
+    openTab("Sensitivity");
+    expect(screen.getByTestId("debt-unknown")).toBeTruthy();
+    expect(num(screen.getAllByTestId("sens-cell")[12].textContent)).toBe(value);
+    openTab("Comps");
+    expect(screen.getByTestId("debt-unknown")).toBeTruthy();
+    expect(text("pb-value")).toBe("50.00"); // P/E and P/B do not use the debt
+  });
+  it("is still marked in a saved scenario", () => {
+    const saved = JSON.parse(JSON.stringify({ ...SCENARIO, netDebt: NaN })); // stored as null
+    open({}, { scenarios: [{ name: "Blind", symbol: "AAPL", inputs: saved }, { name: "Base", symbol: "AAPL", inputs: SCENARIO }] });
+    openTab("Scenarios");
+    const [blind, base] = screen.getAllByTestId("scenario-value").map((c) => c.closest("tr")!.textContent);
+    expect(blind).toMatch(/debt unknown/i);
+    expect(base).not.toMatch(/debt unknown/i);
+  });
+});
+
+describe("Scenarios of each stock", () => {
+  const save = vi.fn();
+  const real = useTerminal.getState().setPanelConfig;
+  const OLD = { name: "Old", inputs: SCENARIO }, APPLE = { name: "Apple bull", symbol: "AAPL", inputs: SCENARIO }, VISA = { name: "Visa bull", symbol: "V", inputs: SCENARIO };
+  const open = (symbol: string, scenarios: object[]) => {
+    useTerminal.setState({ setPanelConfig: save });
+    env["/financials"] = fin();
+    env["/profile"] = profile({ shares: 10 });
+    render(<Valuation panel={{ ...(panel as object), config: { symbol, scenarios } } as never} />);
+  };
+  afterEach(() => { save.mockReset(); vi.restoreAllMocks(); useTerminal.setState({ setPanelConfig: real }); });
+
+  it("are saved with the ticker, next to the existing ones", () => {
+    vi.spyOn(window, "prompt").mockReturnValue("Bear");
+    open("V", [OLD, APPLE]);
+    fireEvent.click(screen.getByText("Save scenario"));
+    expect(save).toHaveBeenCalledWith("p", { scenarios: [OLD, APPLE, expect.objectContaining({ name: "Bear", symbol: "V" })] });
+  });
+  it("cannot be saved while the figures of the previous stock are still on screen", () => {
+    env.placeholder = true;
+    open("V", []);
+    expect((screen.getByText("Save scenario") as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("are shown only for the open stock, and deleting one keeps all the others", () => {
+    open("V", [OLD, APPLE, VISA]);
+    openTab("Scenarios");
+    expect(screen.queryByText("Apple bull")).toBeNull();
+    const row = screen.getByText("Visa bull").closest("tr")!;
+    expect(within(row).getByTestId("scenario-upside").textContent).toMatch(/%$/);
+    fireEvent.click(within(row).getByTitle("Delete"));
+    expect(save).toHaveBeenCalledWith("p", { scenarios: [OLD, APPLE] });
+  });
+  it("without a ticker are kept apart and never compared with the price", () => {
+    open("V", [OLD, VISA]);
+    openTab("Scenarios");
+    const apart = within(screen.getByTestId("scenarios-unknown"));
+    expect(apart.getByText(/action inconnue/i)).toBeTruthy();
+    expect(apart.getByText("Old")).toBeTruthy();
+    expect(apart.queryByText("Visa bull")).toBeNull();
+    expect(num(apart.getByTestId("scenario-value").textContent)).toBeCloseTo(dcf(SCENARIO).perShare, 1);
+    expect(apart.getByTestId("scenario-upside").textContent).toBe("—");
+    expect(apart.queryByTitle("Load")).toBeNull(); // loading it would compare it with the price of this stock
+  });
+  it("without a ticker have no separate section when there is none", () => {
+    open("V", [VISA]);
+    openTab("Scenarios");
+    expect(screen.queryByTestId("scenarios-unknown")).toBeNull();
   });
 });
 
