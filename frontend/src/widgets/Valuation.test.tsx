@@ -401,6 +401,54 @@ describe("Scenarios of each stock", () => {
   });
 });
 
+describe("Negative value per share", () => {
+  const LOSS = { ...SCENARIO, marginStart: -0.2, marginEnd: -0.2 };
+  const open = (margin: number, over: Over = {}, currency = "EUR") => {
+    env["/financials"] = fin({ margin, currency });
+    env["/profile"] = profile({ shares: 10, ...over });
+    const scenarios = [{ name: "Loss", symbol: "AAPL", inputs: LOSS }, { name: "Base", symbol: "AAPL", inputs: SCENARIO }];
+    render(<Valuation panel={{ ...(panel as object), config: { scenarios } } as never} />);
+  };
+  it("stays visible with a warning, and is not compared with the price", () => {
+    open(-20);
+    expect(num(text("dcf-value"))).toBeLessThan(0);
+    expect(text("dcf-negative")).toMatch(/negative value.*not a possible price.*losing money/i);
+    expect(text("dcf-upside")).toBe("—");
+    openTab("Sensitivity");
+    expect(screen.getByTestId("dcf-negative")).toBeTruthy();
+    const cells = screen.getAllByTestId("sens-cell");
+    expect(num(cells[12].textContent)).toBe(num(text("dcf-value")));
+    expect(cells.every((c) => num(c.textContent) < 0 && !c.style.background)).toBe(true);
+  });
+  it("has no gap in the scenarios either, unlike the positive ones", () => {
+    open(20);
+    openTab("Scenarios");
+    const cell = (name: string, id: string) => within(screen.getByText(name).closest("tr")!).getByTestId(id).textContent;
+    expect(num(cell("Loss", "scenario-value"))).toBeCloseTo(dcf(LOSS).perShare, 1);
+    expect(num(cell("Loss", "scenario-value"))).toBeLessThan(0);
+    expect(cell("Loss", "scenario-upside")).toBe("—");
+    expect(cell("Base", "scenario-upside")).toMatch(/%$/);
+  });
+  it("is kept in both currencies, without a gap", () => {
+    open(-20, { fx: EURUSD }, "USD");
+    expect(num(text("dcf-converted"))).toBeCloseTo(num(text("dcf-value")) * 0.8, 1);
+    expect(text("dcf-upside")).toBe("—");
+  });
+  it("gives no warning when the value is positive, and the warning goes with the assumptions", () => {
+    open(20);
+    expect(num(text("dcf-value"))).toBeGreaterThan(0);
+    expect(screen.queryByTestId("dcf-negative")).toBeNull();
+    expect(text("dcf-upside")).toMatch(/%$/);
+    openTab("Sensitivity");
+    expect(screen.getAllByTestId("sens-cell").every((c) => !!c.style.background)).toBe(true);
+    openTab("DCF");
+    for (const l of [/EBIT margin Y1/, /EBIT margin Yn/]) fireEvent.change(field(l), { target: { value: "-20" } });
+    expect(screen.getByTestId("dcf-negative")).toBeTruthy();
+    fireEvent.click(screen.getByText("Reset to seed"));
+    expect(screen.queryByTestId("dcf-negative")).toBeNull();
+  });
+});
+
 describe("Banks and insurers", () => {
   const MESSAGE = /DCF non adapté aux banques et aux assurances/;
   it("show a message instead of a value, saved scenarios included", () => {

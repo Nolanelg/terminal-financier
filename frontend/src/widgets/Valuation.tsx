@@ -80,7 +80,8 @@ export default function Valuation({ panel }: WidgetProps) {
   const fx = p?.fx?.from === fcur ? p?.fx : null;
   const sameCcy = price == null || (!!fcur && fcur === qcur);
   const toPrice: number | null = sameCcy ? 1 : fx?.per_share ?? null; // null = not comparable
-  const vsPrice = (v: number | null) => (v === null || toPrice === null ? null : upside(v * toPrice, price));
+  /** Gap with the price; none for a negative value, which is not a possible price. */
+  const vsPrice = (v: number | null) => (v === null || v < 0 || toPrice === null ? null : upside(v * toPrice, price));
   const mcap: number | null = p?.stats?.market_cap || null;
   const mcapCcy = fx?.quote_currency ?? qcur; // market caps are in pounds even when the price is in pence
   const mcapRate: number | null = !!fcur && fcur === qcur ? 1 : fx?.rate ?? null;
@@ -144,6 +145,8 @@ export default function Valuation({ panel }: WidgetProps) {
       {!p && <div className="px-2 text-2xs text-warn">Company page unavailable: valuation based on the statements only, no price to compare with.</div>}
       {!unsuited && !debtKnown(inp) && <div className="px-2 text-xs text-warn" data-testid="debt-unknown">
         Debt unknown: missing in the latest annual statements. The value per share counts neither debt nor cash: treat it with caution until you enter Net debt in the DCF tab.</div>}
+      {res.perShare < 0 && <div className="px-2 text-xs text-warn" data-testid="dcf-negative">
+        Negative value: with these assumptions, the model gives a negative value per share. This is not a possible price; it is common when a company is losing money.</div>}
       <Tabs<Tab> tabs={[{ id: "dcf", label: "DCF" }, { id: "wacc", label: "WACC" }, { id: "sens", label: "Sensitivity" }, { id: "scen", label: "Scenarios" }, { id: "comps", label: "Comps" }, { id: "ddm", label: "DDM" }]} value={tab} onChange={setTab} />
       <div className="flex-1 overflow-auto p-2 text-xs">
         {unsuited && (tab === "dcf" || tab === "sens" || tab === "scen") && <div className="empty" data-testid="dcf-unsuited">
