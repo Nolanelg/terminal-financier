@@ -66,7 +66,7 @@ Il vous faut **Python 3.11 ou plus récent**, **Node.js 18 ou plus récent** et 
 
 1. Téléchargez le projet (bouton vert **Code → Download ZIP** sur GitHub, puis décompressez), ou avec git :
    ```bash
-   git clone https://github.com/Nolanelg/terminal-financier.git
+   git clone https://github.com/nolanelgaouzi/terminal-financier.git
    cd terminal-financier
    ```
 2. Lancez-le :
@@ -186,7 +186,7 @@ You need **Python 3.11+**, **Node.js 18+** and an Internet connection.
 
 1. Get the code (green **Code → Download ZIP** button on GitHub, then unzip), or with git:
    ```bash
-   git clone https://github.com/Nolanelg/terminal-financier.git
+   git clone https://github.com/nolanelgaouzi/terminal-financier.git
    cd terminal-financier
    ```
 2. Start it:
