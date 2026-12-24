@@ -1,11 +1,13 @@
 """Two-level cache: in-memory TTL + persistent SQLite copy used as a stale fallback.
 
 Behaviour of ``Cache.get_or_fetch``:
-1. fresh value in memory  -> returned (cached=True)
-2. otherwise the fetcher runs (concurrent callers for the same key share one call)
-3. fetch OK               -> stored in memory and in SQLite
-4. fetch fails            -> last known value (memory or SQLite) returned with stale=True
-5. nothing known          -> the exception propagates (the API turns it into an
+1. fresh value in memory or in SQLite -> returned (cached=True); a restart does not download it again
+2. slow-moving data (ttl >= SWR_MIN_TTL) that expired less than SWR_MAX_AGE ago -> returned at once with its
+   real collection date, and refreshed in the background (``refreshed`` tells the UI to reload)
+3. otherwise the fetcher runs (concurrent callers for the same key share one call)
+4. fetch OK               -> stored in memory and in SQLite
+5. fetch fails            -> last known value (memory or SQLite) returned with stale=True
+6. nothing known          -> the exception propagates (the API turns it into an
                              explicit "unavailable / error" response, never fake data)
 """
 from __future__ import annotations
@@ -20,6 +22,9 @@ from typing import Any, Awaitable, Callable
 from app.core.db import Database
 
 log = logging.getLogger(__name__)
+
+SWR_MIN_TTL = 3600  # never for quotes or intraday data: an old price must not be shown as the current one
+SWR_MAX_AGE = 7 * 86400
 
 
 @dataclass
@@ -38,6 +43,9 @@ class Cache:
         self.max_items = max_items
         self.hits = 0
         self.misses = 0
+        self.refreshed = 0  # background refreshes completed
+        self._background: dict[str, asyncio.Task] = {}
+        self._refresh_failed: set[str] = set()
 
     def _lock(self, key: str) -> asyncio.Lock:
         lock = self._locks.get(key)
@@ -89,16 +97,15 @@ class Cache:
         fetcher: Callable[[], Awaitable[Any]],
         persist: bool = True,
     ) -> tuple[Any, CacheMeta]:
-        now = time.time()
-        hit = self._mem.get(key)
-        if hit and now - hit[1] < ttl:
-            self.hits += 1
-            return hit[0], CacheMeta(cached=True, stale=False, stored_at=hit[1])
+        if hit := self._fresh(key, ttl):
+            return hit
         async with self._lock(key):
-            hit = self._mem.get(key)
-            if hit and time.time() - hit[1] < ttl:
+            if hit := self._fresh(key, ttl):
+                return hit
+            if old := self._expired_but_usable(key, ttl):
+                self._refresh_in_background(key, fetcher, persist)
                 self.hits += 1
-                return hit[0], CacheMeta(cached=True, stale=False, stored_at=hit[1])
+                return old[0], CacheMeta(cached=True, stale=False, stored_at=old[1])
             self.misses += 1
             try:
                 value = await fetcher()
@@ -109,5 +116,41 @@ class Cache:
                     self._mem[key] = (old[0], old[1])
                     return old[0], CacheMeta(cached=True, stale=True, stored_at=old[1], error=str(exc))
                 raise
+            self._refresh_failed.discard(key)
             self.put(key, value, persist=persist)
             return value, CacheMeta(cached=False, stale=False, stored_at=time.time())
+
+    def _fresh(self, key: str, ttl: float) -> tuple[Any, CacheMeta] | None:
+        if ttl <= 0:
+            return None
+        hit = self.peek(key)
+        if hit is None or time.time() - hit[1] >= ttl:
+            return None
+        self._mem[key] = hit
+        self.hits += 1
+        return hit[0], CacheMeta(cached=True, stale=False, stored_at=hit[1])
+
+    def _expired_but_usable(self, key: str, ttl: float) -> tuple[Any, float] | None:
+        # after a failed background refresh, the next call waits for the source so that the error is reported
+        if ttl < SWR_MIN_TTL or key in self._refresh_failed:
+            return None
+        old = self.peek(key)
+        return old if old is not None and time.time() - old[1] < SWR_MAX_AGE else None
+
+    def _refresh_in_background(self, key: str, fetcher: Callable[[], Awaitable[Any]], persist: bool) -> None:
+        if key in self._background:
+            return
+
+        async def run() -> None:
+            try:
+                value = await fetcher()
+            except Exception as exc:
+                log.warning("background refresh failed for %s: %s", key, exc)
+                self._refresh_failed.add(key)
+            else:
+                self.put(key, value, persist=persist)
+                self.refreshed += 1
+            finally:
+                self._background.pop(key, None)
+
+        self._background[key] = asyncio.create_task(run())
