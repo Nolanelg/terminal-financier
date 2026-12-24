@@ -1,11 +1,26 @@
+import { useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useApi } from "@/lib/hooks";
 import { useTerminal } from "@/state/store";
 
 interface Src { details?: string[]; id: string; name: string; health: string; calls: number; failures: number; last_error?: string }
 
+// These two seed the DCF inputs: reloading them would erase what the user is typing in the Valuation panel.
+const NO_RELOAD = /^\/api\/(health$|equity\/[^/]+\/(profile|financials))/;
+
 export function StatusBar() {
   const src = useApi<Src[]>("/api/sources", 30_000);
-  const health = useApi<{ status: string; cache: { hits: number; misses: number } }>("/api/health", 30_000);
+  const health = useApi<{ status: string; cache: { hits: number; misses: number; refreshed?: number } }>("/api/health", 10_000);
+  // The API serves slow-moving data at once and refreshes it in the background: reload when newer data has arrived.
+  const qc = useQueryClient();
+  const refreshed = health.data?.cache.refreshed;
+  const seen = useRef<number>();
+  useEffect(() => {
+    if (seen.current !== undefined && refreshed !== undefined && refreshed !== seen.current) {
+      qc.invalidateQueries({ predicate: (q) => !NO_RELOAD.test(String(q.queryKey[0])) });
+    }
+    if (refreshed !== undefined) seen.current = refreshed;
+  }, [refreshed, qc]);
   const links = useTerminal((s) => s.links);
   const setActive = useTerminal((s) => s.setActive);
   const list = src.data ?? [];
