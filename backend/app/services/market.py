@@ -17,6 +17,7 @@ YAHOO = dict(source="Yahoo Finance", source_id="yahoo", source_url="https://fina
 QUOTE_TTL = 30
 HIST_TTL = 30 * 60
 FALLBACK_TTL = 5 * 60  # one request per symbol: ask less often than for grouped quotes
+SAME_CLOSE = 5e-5  # relative: Yahoo rounds the closes of its history (FTSE MIB: to the unit)
 
 
 async def get_quotes(symbols: list[str]) -> tuple[dict[str, dict], dict]:
@@ -29,7 +30,7 @@ async def get_quotes(symbols: list[str]) -> tuple[dict[str, dict], dict]:
     try:
         rows, meta = await cached(key, QUOTE_TTL, lambda: yahoo.quotes(symbols))
         if not meta["stale"]:
-            qmap = {r["symbol"]: r for r in rows}
+            qmap = {r["symbol"]: r for r in await asyncio.gather(*(check_previous_close(r) for r in rows))}
             # Yahoo sometimes leaves symbols out of an otherwise good answer
             left_out = [s for s in symbols if s not in qmap]
             found = await asyncio.gather(*(_quote_from_history(s) for s in left_out), return_exceptions=True)
@@ -49,6 +50,44 @@ async def get_quotes(symbols: list[str]) -> tuple[dict[str, dict], dict]:
         "cached": all(m["cached"] for m in metas), "stale": any(m["stale"] for m in metas),
         "stored_at": min(m["stored_at"] for m in metas), "from_history": True,
         "error": next((m["error"] for m in metas if m["error"]), None)}
+
+
+async def check_previous_close(q: dict) -> dict:
+    """Indices only: shares are not known to be affected, would cost one request each, and markets that never really
+    close (currencies, crypto, futures) have no undisputed previous close."""
+    if q.get("type") != "INDEX":
+        return q
+    h = await _hist_safe(q["symbol"])  # same copy as the monitors: usually no extra request
+    return fix_previous_close(q, h) if h else q
+
+
+def fix_previous_close(q: dict, h: dict) -> dict:
+    """Day change of a quote that starts from the session BEFORE the last one, computed again from the last (pure).
+
+    Yahoo does this for some indices (Euro Stoxx 50, STOXX 600): their change covers two sessions. What counts is the
+    close the change really starts from (price - change): the "previous close" field can be old while the change is
+    right (Hang Seng, ASX 200). Sessions are the bars of the history, dated in the exchange's local time, so weekends
+    and holidays need no calendar. In doubt the quote is returned as is: history without the day of the price, unknown
+    time zone, or price equal to the last close (time stamp refreshed on a holiday, without a new session).
+    """
+    price, change, at, offset = q.get("price"), q.get("change"), q.get("market_time"), h.get("utc_offset")
+    if price is None or change is None or at is None or offset is None:
+        return q
+    tz = timezone(timedelta(seconds=offset))
+    closes = {datetime.fromtimestamp(b["t"], tz).date(): b["c"] for b in h["bars"]}
+    today = datetime.fromtimestamp(at, tz).date()
+    past = sorted(d for d in closes if d < today)[-2:]
+    if today not in closes or len(past) < 2:
+        return q
+    before_last, last = (closes[d] for d in past)
+
+    def same(a: float, b: float) -> bool:
+        return abs(a - b) <= SAME_CLOSE * abs(b)
+
+    start = price - change
+    if same(start, last) or not same(start, before_last) or same(price, last):
+        return q
+    return q | {"previous_close": last, "change": price - last, "change_pct": perf.pct(price, last)}
 
 
 async def _quote_from_history(symbol: str) -> tuple[dict, dict]:

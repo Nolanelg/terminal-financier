@@ -376,6 +376,9 @@ async def profile(symbol: str) -> dict:
     }
     if refusal:
         return await _partial_profile(data, fund, refusal)
+    from app.services.market import check_previous_close
+    checked = await check_previous_close(data)
+    data["change"], data["change_pct"] = checked["change"], checked["change_pct"]
     statement_cur = (fund or {}).get("currency") or data["financial_currency"]
     data["fx"] = await _statement_fx(statement_cur, data["currency"])
     data["dividends"]["per_share"] = dividend_per_share(data["dividends"]["rate"], data["dividends"]["trailing_rate"],
