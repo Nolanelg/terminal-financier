@@ -2,7 +2,7 @@ import type { WidgetProps } from "./registry";
 import { useEnv } from "@/lib/hooks";
 import { useReportProv } from "@/components/shell/Panel";
 import { ErrorState, Loading } from "@/components/ui/States";
-import { Pct } from "@/components/ui/Num";
+import { Move, Pct } from "@/components/ui/Num";
 import { fmt, ts } from "@/lib/format";
 import { useTerminal } from "@/state/store";
 
@@ -10,7 +10,7 @@ interface Statement { kind: "fact" | "calculation" | "interpretation"; text: str
 interface Brief {
   generated_at: string;
   statements: Statement[];
-  unusual: { symbol: string; name: string; group: string; change_pct: number; zscore: number }[];
+  unusual: { symbol: string; name: string; group: string; change_pct: number; change_bp?: number | null; zscore: number }[];
   disclaimer: string;
   sections: Record<string, { symbol: string; name: string; change_pct: number | null; price: number | null }[]>;
 }
@@ -54,7 +54,7 @@ export default function Briefing(_: WidgetProps) {
         <div className="section-title">Unusual moves (|z| ≥ 2σ vs 1Y)</div>
         {d.unusual.length === 0 && <div className="text-mute">None among tracked instruments.</div>}
         {d.unusual.map((u) => (
-          <div key={u.symbol} className="flex gap-2"><span className="flex-1 truncate">{u.name}</span><Pct v={u.change_pct} /><span className="num text-warn w-[48px] text-right">{fmt(u.zscore, 1)}σ</span></div>
+          <div key={u.symbol} className="flex gap-2"><span className="flex-1 truncate">{u.name}</span><Move v={u.change_pct} b={u.group === "us_yields" ? u.change_bp : undefined} /><span className="num text-warn w-[48px] text-right">{fmt(u.zscore, 1)}σ</span></div>
         ))}
       </div>
       <div className="disclaimer">{d.disclaimer}</div>

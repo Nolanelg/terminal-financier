@@ -33,6 +33,8 @@ export interface MonitorRow {
   change: number | null;
   change_pct: number | null;
   perf: Record<string, number | null>;
+  change_bp?: number | null; // yields only
+  perf_bp?: Record<string, number | null>; // yields only
   spark: number[];
   currency?: string;
   market_time?: number;

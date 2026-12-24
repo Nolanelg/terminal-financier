@@ -4,7 +4,7 @@ import { useEnv } from "@/lib/hooks";
 import type { MonitorRow } from "@/lib/types";
 import { useReportProv } from "@/components/shell/Panel";
 import { DataTable, type Col } from "@/components/ui/DataTable";
-import { Pct, Px, Chg } from "@/components/ui/Num";
+import { Move, Px, Chg } from "@/components/ui/Num";
 import { Spark } from "@/components/ui/Spark";
 import { ErrorState, Loading } from "@/components/ui/States";
 import { Seg } from "@/components/ui/Tabs";
@@ -15,6 +15,12 @@ const GROUPS = [
   { id: "indices", label: "Indices" }, { id: "fx", label: "FX" }, { id: "commodities", label: "Cmdty" },
   { id: "us_yields", label: "UST" }, { id: "crypto", label: "Crypto" }, { id: "sectors_us", label: "Sectors" },
 ];
+
+/** Performance over a period, sorted on the displayed value (basis points for yields). */
+const perfCol = (k: string): Col<MonitorRow> => ({
+  key: k, label: k, value: (r) => (r.perf_bp ?? r.perf)?.[k],
+  render: (r) => <Move v={r.perf?.[k]} b={r.perf_bp ? r.perf_bp[k] ?? null : undefined} dp={1} />,
+});
 
 export default function Monitor({ panel }: WidgetProps) {
   const group = (panel.config?.group as string) ?? "indices";
@@ -30,11 +36,9 @@ export default function Monitor({ panel }: WidgetProps) {
         </span>) },
       { key: "price", label: group === "us_yields" ? "Yield" : "Last", render: (r) => <Px v={r.price} /> },
       { key: "change", label: "Net", render: (r) => <Chg v={r.change} dp={group === "fx" ? 4 : 2} /> },
-      { key: "change_pct", label: "1D%", render: (r) => <Pct v={r.change_pct} /> },
-      { key: "1W", label: "1W", value: (r) => r.perf?.["1W"], render: (r) => <Pct v={r.perf?.["1W"]} dp={1} /> },
-      { key: "1M", label: "1M", value: (r) => r.perf?.["1M"], render: (r) => <Pct v={r.perf?.["1M"]} dp={1} /> },
-      { key: "YTD", label: "YTD", value: (r) => r.perf?.YTD, render: (r) => <Pct v={r.perf?.YTD} dp={1} /> },
-      { key: "1Y", label: "1Y", value: (r) => r.perf?.["1Y"], render: (r) => <Pct v={r.perf?.["1Y"]} dp={1} /> },
+      { key: "change_pct", label: group === "us_yields" ? "1D" : "1D%", value: (r) => (r.change_bp === undefined ? r.change_pct : r.change_bp),
+        render: (r) => <Move v={r.change_pct} b={r.change_bp} /> },
+      ...["1W", "1M", "YTD", "1Y"].map(perfCol),
       { key: "spark", label: "3M", render: (r) => <Spark data={r.spark} /> },
     ];
     if (group === "commodities") c.splice(1, 0, { key: "unit", label: "Unit", align: "l", render: (r) => <span className="text-mute text-2xs">{String(r.unit ?? "")}</span> });
