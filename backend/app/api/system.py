@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api", tags=["system"])
 async def health():
     c = get_cache()
     return {"status": "ok", "time": datetime.now(timezone.utc).isoformat(), "offline": get_settings().offline,
-            "cache": {"hits": c.hits, "misses": c.misses}}
+            "cache": {"hits": c.hits, "misses": c.misses, "refreshed": c.refreshed}}
 
 
 @router.get("/sources")
@@ -60,3 +60,8 @@ async def put_setting(key: str, body: dict = Body(...)):
 @router.get("/briefing")
 async def briefing():
     return await insights.briefing()
+
+
+@router.get("/briefing/agenda")
+async def briefing_agenda():
+    return await insights.agenda()

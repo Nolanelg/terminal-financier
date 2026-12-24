@@ -29,7 +29,11 @@ async def get_quotes(symbols: list[str]) -> tuple[dict[str, dict], dict]:
     try:
         rows, meta = await cached(key, QUOTE_TTL, lambda: yahoo.quotes(symbols))
         if not meta["stale"]:
-            return {r["symbol"]: r for r in rows}, meta
+            qmap = {r["symbol"]: r for r in rows}
+            # Yahoo sometimes leaves symbols out of an otherwise good answer
+            left_out = [s for s in symbols if s not in qmap]
+            found = await asyncio.gather(*(_quote_from_history(s) for s in left_out), return_exceptions=True)
+            return qmap | {s: r[0] for s, r in zip(left_out, found) if not isinstance(r, BaseException)}, meta
     except UpstreamError as exc:
         refusal, meta = exc, {}
     qmap = {r["symbol"]: r for r in rows}  # last good quotes, if any: only for symbols without history
@@ -137,6 +141,10 @@ async def build_rows(items: list[tuple[str, dict]]) -> tuple[list[dict], list[st
             "vol_1y": perf.annualized_vol([b["c"] for b in bars[-253:]]) if len(bars) > 30 else None,
             **{k: v for k, v in extra.items() if k != "name"},
         })
+        if extra.get("unit") == "%":  # a yield: moves are read in basis points, not in percent of the yield
+            r = rows[-1]
+            r["change_bp"] = r["change"] * 100 if r["change"] is not None else None
+            r["perf_bp"] = {k: perf.yield_change_bp(price, v) for k, v in r["perf"].items()}
     return rows, errors, qmeta
 
 

@@ -9,17 +9,21 @@ Every generated statement carries a ``kind``:
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
+from app.analytics import briefing as rules
 from app.analytics import perf
 from app.core.provenance import Provenance, Status, Timeliness, envelope
+from app.services import instruments as ins
 from app.services import market
 
 DISCLAIMER = ("Automated, rule-based summary of public data. Facts, calculations and interpretations are labelled. "
               "Not investment advice; no forecast is implied.")
+KEY_FIGURES = ("^GSPC", "^STOXX50E", "^TNX", "EURUSD=X", "GC=F", "CL=F", "BTC-USD", "^VIX")
+YIELDS = {s for s, *_ in ins.US_YIELDS}
 
 
-def technical_profile(bars: list[dict]) -> dict:
+def technical_profile(bars: list[dict], change_pct: float | None) -> dict:
     closes = [b["c"] for b in bars]
     if len(closes) < 30:
         return {}
@@ -29,7 +33,7 @@ def technical_profile(bars: list[dict]) -> dict:
     hi = max(closes[-252:])
     lo = min(closes[-252:])
     return {
-        "zscore": perf.zscore_last_return(closes),
+        "zscore": perf.zscore_of_move(closes, change_pct),
         "rsi14": perf.rsi(closes[-200:]),
         "sma50": s50, "sma200": s200,
         "above_sma50": last > s50 if s50 else None,
@@ -45,12 +49,19 @@ def technical_profile(bars: list[dict]) -> dict:
 def statements_for(name: str, row: dict, tech: dict) -> list[dict]:
     out = []
     if row.get("change_pct") is not None:
-        out.append({"kind": "fact", "text": f"{name}: {row['change_pct']:+.2f}% on the day, "
-                                            f"{(row.get('perf') or {}).get('YTD') or 0:+.1f}% YTD."})
+        if row.get("change_bp") is not None:  # yields
+            day, ytd = f"{row['change_bp']:+.1f} bp", (row.get("perf_bp") or {}).get("YTD")
+            ytd = f"{ytd:+.0f} bp" if ytd is not None else None
+        else:
+            day, ytd = f"{row['change_pct']:+.2f}%", (row.get("perf") or {}).get("YTD")
+            ytd = f"{ytd:+.1f}%" if ytd is not None else None
+        out.append({"kind": "fact", "text": f"{name}: {day} in the latest session" + (f", {ytd} YTD." if ytd else ".")})
     z = tech.get("zscore")
     if z is not None and abs(z) >= 2:
         out.append({"kind": "calculation", "text": f"{name}: last daily move is {z:+.1f} standard deviations vs its "
                                                    f"1-year distribution (unusual move)."})
+    if row.get("symbol") == "^VIX":
+        return out  # volatility reverts to its mean: trend and overbought conventions do not apply to it
     if tech.get("above_sma200") is not None:
         out.append({"kind": "interpretation", "text": f"{name} trades {'above' if tech['above_sma200'] else 'below'} "
                     f"its 200-day moving average ({'long-term uptrend' if tech['above_sma200'] else 'long-term downtrend'}"
@@ -68,7 +79,7 @@ async def _row_with_tech(rows: list[dict]) -> list[dict]:
     async def one(r):
         try:
             h, _ = await market.get_history(r["symbol"], "2y", "1d")
-            return {**r, "tech": technical_profile(h["bars"])}
+            return {**r, "tech": technical_profile(h["bars"], r.get("change_pct"))}
         except Exception:
             return {**r, "tech": {}}
 
@@ -90,43 +101,75 @@ async def briefing() -> dict:
         rows = [r for r in g["data"] if r.get("price") is not None]
         data["sections"][n] = rows
         all_rows += [{**r, "group": n} for r in rows]
+    now = datetime.now(timezone.utc)
     enriched = await _row_with_tech(all_rows)
     for r in enriched:
         z = r["tech"].get("zscore")
         if z is not None and abs(z) >= 2:
             data["unusual"].append({"symbol": r["symbol"], "name": r["name"], "group": r["group"],
-                                    "change_pct": r["change_pct"], "zscore": z})
+                                    "change_pct": r["change_pct"], "change_bp": r.get("change_bp"), "zscore": z})
     data["unusual"].sort(key=lambda x: -abs(x["zscore"]))
-    idx = [r for r in enriched if r["group"] == "indices" and r["symbol"] != "^VIX"]
+    by_symbol = {r["symbol"]: r for r in enriched}
+    idx = [r for r in enriched if r["group"] == "indices" and r["symbol"] != "^VIX" and r["change_pct"] is not None]
+    up = sum(1 for r in idx if r["change_pct"] > 0)
+    data["headline"] = rules.headline(up, len(idx), (by_symbol.get("^VIX") or {}).get("price"))
+    data["regions"] = rules.breadth_by_region([r for r in idx if r["region"] != "Global"], now)
+    data["key"] = [
+        {k: r.get(k) for k in ("symbol", "name", "price", "change_pct", "change_bp", "spark", "market_time")}
+        | {"live": rules.is_live(r.get("market_time"), now),
+           "above_sma200": None if s == "^VIX" else r["tech"].get("above_sma200")}
+        for s in KEY_FIGURES if (r := by_symbol.get(s))
+    ]
     if idx:
-        up = sum(1 for r in idx if (r["change_pct"] or 0) > 0)
-        data["statements"].append({"kind": "calculation",
-                                   "text": f"{up} of {len(idx)} tracked equity indices are up on the day."})
-        best = max(idx, key=lambda r: r["change_pct"] or -1e9)
-        worst = min(idx, key=lambda r: r["change_pct"] or 1e9)
+        data["statements"].append({"kind": "calculation", "text": f"{up} of {len(idx)} tracked equity indices are up "
+                                                                  "in their latest session."})
+        best, worst = max(idx, key=lambda r: r["change_pct"]), min(idx, key=lambda r: r["change_pct"])
         data["statements"].append({"kind": "fact", "text": f"Best: {best['name']} {best['change_pct']:+.2f}%. "
                                                            f"Worst: {worst['name']} {worst['change_pct']:+.2f}%."})
         above = sum(1 for r in idx if r["tech"].get("above_sma200"))
         data["statements"].append({"kind": "calculation", "text": f"{above} of {len(idx)} indices trade above their "
                                                                   f"200-day moving average."})
-    for sym in ("^GSPC", "^STOXX50E", "^TNX", "EURUSD=X", "GC=F", "CL=F", "BTC-USD", "^VIX"):
-        r = next((x for x in enriched if x["symbol"] == sym), None)
-        if r:
+    for s in KEY_FIGURES:
+        if r := by_symbol.get(s):
             data["statements"] += statements_for(r["name"], r, r["tech"])
-    for u in data["unusual"][:6]:
-        data["statements"].append({"kind": "calculation", "text": f"Unusual move: {u['name']} {u['change_pct']:+.2f}% "
-                                                                  f"({u['zscore']:+.1f} sigma)."})
     p = Provenance(source="Computed by the terminal from Yahoo Finance data", source_id="yahoo",
                    timeliness=Timeliness.DELAYED, note=DISCLAIMER,
                    status=Status.PARTIAL if errors else Status.OK)
     return envelope(data, p, errors)
 
 
+async def agenda() -> dict:
+    """What is next and what to read. Apart from ``briefing`` so that a slow feed never delays the prices."""
+    from app.services import calendar, news
+
+    now, today = datetime.now(timezone.utc), date.today()
+    cal, feed = await asyncio.gather(
+        calendar.calendar(today, today + timedelta(days=7), {"economic", "earnings", "central_banks", "own"}),
+        news.feed(hours=48), return_exceptions=True)
+    data: dict = {"events": [], "news": []}
+    errors = []
+    if isinstance(cal, BaseException):
+        errors.append(f"calendar: {cal}")
+    else:
+        data["events"], errors = rules.pick_events(cal["data"]["events"], now), errors + cal["errors"]
+    if isinstance(feed, BaseException):
+        errors.append(f"news: {feed}")
+    else:
+        data["news"], errors = rules.pick_news(feed["data"]["items"], now), errors + feed["errors"]
+    p = Provenance(source="Yahoo Finance calendars, Fed & ECB websites, RSS feeds", source_id="yahoo",
+                   timeliness=Timeliness.DELAYED, status=Status.PARTIAL if errors else Status.OK,
+                   note="Selected by fixed rules (kind of release, country, asset classes concerned, age).")
+    return envelope(data, p, errors)
+
+
 async def security(symbol: str) -> dict:
     h, _ = await market.get_history(symbol, "2y", "1d")
-    tech = technical_profile(h["bars"])
-    row = {"symbol": symbol, "change_pct": perf.pct(h["bars"][-1]["c"], h["bars"][-2]["c"]) if len(h["bars"]) > 1
-           else None, "perf": perf.period_returns(h["bars"], h.get("price"))}
+    change = perf.pct(h["bars"][-1]["c"], h["bars"][-2]["c"]) if len(h["bars"]) > 1 else None
+    tech = technical_profile(h["bars"], change)
+    row = {"symbol": symbol, "change_pct": change, "perf": perf.period_returns(h["bars"], h.get("price"))}
+    if symbol in YIELDS and change is not None:
+        row["change_bp"] = (h["bars"][-1]["c"] - h["bars"][-2]["c"]) * 100
+        row["perf_bp"] = {k: perf.yield_change_bp(h["bars"][-1]["c"], v) for k, v in row["perf"].items()}
     st = statements_for(h.get("name") or symbol, row, tech)
     try:
         from app.services.equity import _fundamentals, compute_ratios

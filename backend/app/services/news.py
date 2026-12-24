@@ -18,9 +18,9 @@ ASSET_RULES = {
     "rates": r"\b(bonds?|treasur(y|ies)|yields?|gilts?|bunds?|oat|rate (cut|hike)s?|(cuts?|hikes?|raises?|lowers?|holds?)"
              r" (interest )?rates?|interest rates?|taux|obligat)",
     "fx": r"\b(dollar|euro(?![- ]?(area|zone))|yen|sterling|pound|currenc(y|ies)|forex|fx|yuan|franc)\b",
-    "commodities": r"\b(oil|crude|brent|wti|gold|silver|copper|natural gas|opec|commodit(y|ies)|wheat|p[ée]trole|or)\b",
+    "commodities": r"\b(oil|crude|brent|wti|gold|silver|copper|natural gas|opec|commodit(y|ies)|wheat|p[ée]trole|lingots?|(l|once d)['’]or)\b",
     "crypto": r"\b(bitcoin|ethereum|crypto|blockchain|stablecoin|btc|eth)\b",
-    "macro": r"\b(inflation|gdp|jobs|payrolls|unemployment|cpi|pmi|recession|growth|tariffs?|economy|pib|ch[ôo]mage)\b",
+    "macro": r"\b(inflation|gdp|jobs|payrolls|unemployment|cpi|pmi|recession|growth|tariffs?|trade (truce|war|deal|talks)|economy|pib|ch[ôo]mage)\b",
     "central_banks": r"\b(fed|federal reserve|fomc|ecb|bce|bank of england|boe|boj|bank of japan|pboc|powell|lagarde"
                      r"|central bank|monetary policy)\b",
 }
