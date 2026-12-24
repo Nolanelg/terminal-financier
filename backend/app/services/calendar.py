@@ -1,4 +1,4 @@
-"""Financial calendar: economic releases (with consensus where the vendor publishes one), earnings,
+"""Financial calendar: economic releases (Yahoo gives no consensus for them, checked in December 2026), earnings,
 central-bank meetings, and ex-dividend / earnings dates of the user's own instruments."""
 from __future__ import annotations
 
@@ -15,11 +15,14 @@ ECON_FIELDS = ["econ_release", "country_code", "startdatetime", "period", "after
                "consensus_estimate", "prior_release_actual", "originally_reported_actual"]
 EARN_FIELDS = ["ticker", "companyshortname", "eventname", "startdatetime", "startdatetimetype", "epsestimate",
                "epsactual", "epssurprisepct", "intradaymarketcap"]
+MIDNIGHT = "T00:00:00.000Z"
+MIN_ESTIMATE = 0.10  # expected earnings per share below which a surprise in % means nothing
 
 
 def _range_query(start: date, end: date, extra: list[dict] | None = None) -> dict:
-    ops = [{"operator": "gte", "operands": ["startdatetime", start.isoformat()]},
-           {"operator": "lte", "operands": ["startdatetime", end.isoformat()]}]
+    # whole days in UTC, the last one included (for Yahoo a date alone is midnight in New York)
+    ops = [{"operator": "gte", "operands": ["startdatetime", f"{start}{MIDNIGHT}"]},
+           {"operator": "lt", "operands": ["startdatetime", f"{end + timedelta(days=1)}{MIDNIGHT}"]}]
     return {"operator": "and", "operands": ops + (extra or [])}
 
 
@@ -48,17 +51,49 @@ async def economic(start: date, end: date) -> list[dict]:
     } for r in rows]
 
 
+def shown_surprise(estimate: float | None, actual: float | None, pct: float | None) -> float | None:
+    """Yahoo's surprise in %, or None when it would mislead: a figure is missing, the expected earnings are negative
+    or close to zero, or the percentage does not follow from the two figures as displayed (2 decimals)."""
+    if estimate is None or actual is None or pct is None or estimate < MIN_ESTIMATE:
+        return None
+    e, a, shown = round(estimate, 2), round(actual, 2), round(pct, 1)
+    if (shown > 0 and a <= e) or (shown < 0 and a >= e):
+        return None
+    ratios = [(a + da) / (e + de) for da in (-0.005, 0.005) for de in (-0.005, 0.005)]
+    return pct if min(ratios) - 0.001 <= 1 + pct / 100 <= max(ratios) + 0.001 else None
+
+
+def _one_line(rows: list[dict], company) -> list[dict]:
+    """One line per company and day: Germany's main exchange (Xetra, .DE) if it is there, else the first."""
+    kept: dict[tuple, dict] = {}
+    for r in rows:
+        key = (r["startdatetime"][:10], company(r))
+        if key not in kept or r["ticker"].endswith(".DE"):
+            kept[key] = r
+    return list(kept.values())
+
+
 async def earnings(start: date, end: date, region: str = "us") -> list[dict]:
     extra = [{"operator": "eq", "operands": ["region", region]}] if region else []
-    rows = await yahoo.visualization("earnings", EARN_FIELDS, _range_query(start, end, extra), "intradaymarketcap",
+    # "earnings" is another, nearly empty calendar (conference calls); the results are in "sp_earnings"
+    rows = await yahoo.visualization("sp_earnings", EARN_FIELDS, _range_query(start, end, extra), "intradaymarketcap",
                                      "DESC", 250)
+    # Germany: the same result comes once per stock exchange (LIN.DE, LIN.F...). One line is enough.
+    rows = _one_line(rows, lambda r: r["ticker"].split(".")[0])
+    rows = _one_line(rows, lambda r: (r.get("companyshortname") or r["ticker"], r.get("epsestimate"),
+                                      r.get("epsactual")))
+
+    def no_time(r: dict) -> bool:  # TAS = exact time, except midnight: only the day is known
+        return r.get("startdatetimetype") == "TNS" or (r.get("startdatetime") or "").endswith(MIDNIGHT)
+
     return [{
-        "type": "earnings", "time": r.get("startdatetime"), "symbol": r.get("ticker"),
-        "title": r.get("companyshortname"), "event": r.get("eventname"),
-        "timing": {"BMO": "Before open", "AMC": "After close", "TAS": "Time not supplied", "TNS": "Time not supplied"}
-        .get(r.get("startdatetimetype"), r.get("startdatetimetype")),
+        "type": "earnings", "time": r.get("startdatetime"), "all_day": no_time(r), "symbol": r.get("ticker"),
+        "title": r.get("companyshortname") or r.get("ticker"), "event": r.get("eventname"),
+        "timing": "Time not supplied" if no_time(r) else {"BMO": "Before open", "AMC": "After close"}
+        .get(r.get("startdatetimetype")),
         "eps_estimate": r.get("epsestimate"), "eps_actual": r.get("epsactual"),
-        "surprise_pct": r.get("epssurprisepct"), "market_cap": r.get("intradaymarketcap"),
+        "surprise_pct": shown_surprise(r.get("epsestimate"), r.get("epsactual"), r.get("epssurprisepct")),
+        "market_cap": r.get("intradaymarketcap"),
     } for r in rows]
 
 
@@ -98,6 +133,20 @@ async def own_instruments() -> list[dict]:
     return [e for r in res for e in r]
 
 
+def merge_own(events: list[dict], own: list[dict]) -> list[dict]:
+    """Adds the dates of the user's instruments. A company already in the results calendar keeps that line only (it has
+    the figures), marked as the user's: its own date, sometimes estimated, can be a few days off."""
+    def day(e: dict) -> date:
+        return date.fromisoformat(e["time"][:10])
+
+    ern = {e["symbol"]: day(e) for e in events if e["type"] == "earnings"}
+    twice = [e for e in own if e["type"] == "earnings" and e["symbol"] in ern
+             and abs(day(e) - ern[e["symbol"]]) <= timedelta(days=7)]
+    mine = {e["symbol"] for e in twice}
+    return ([{**e, "own": True} if e["type"] == "earnings" and e["symbol"] in mine else e for e in events]
+            + [e for e in own if e not in twice])
+
+
 async def calendar(start: date, end: date, kinds: set[str], region: str = "us") -> dict:
     errors = []
     events: list[dict] = []
@@ -109,7 +158,7 @@ async def calendar(start: date, end: date, kinds: set[str], region: str = "us") 
             errors.append(f"economic: {exc}")
     if "earnings" in kinds:
         try:
-            ev, _ = await cached(f"cal:earn:{start}:{end}:{region}", 3600, lambda: earnings(start, end, region))
+            ev, _ = await cached(f"cal:results:{start}:{end}:{region}", 3600, lambda: earnings(start, end, region))
             events += ev
         except Exception as exc:
             errors.append(f"earnings: {exc}")
@@ -125,14 +174,15 @@ async def calendar(start: date, end: date, kinds: set[str], region: str = "us") 
     if "own" in kinds:
         try:
             own = await own_instruments()
-            events += [e for e in own if start.isoformat() <= e["time"][:10] <= end.isoformat()]
+            events = merge_own(events, [e for e in own if start.isoformat() <= e["time"][:10] <= end.isoformat()])
         except Exception as exc:
             errors.append(f"own instruments: {exc}")
-    events.sort(key=lambda e: e.get("time") or "")
+    events.sort(key=lambda e: (e.get("time") or "")[:10 if e.get("all_day") else None])  # no time: first of the day
     p = Provenance(source="Yahoo Finance calendars; Fed & ECB websites", source_id="yahoo",
                    timeliness=Timeliness.DELAYED,
-                   note="Times in UTC (converted to your timezone in the UI). Consensus = figure published by "
-                        "Yahoo's calendar vendor; blank when none is published - never estimated by the terminal.",
+                   note="Times in UTC (converted to your timezone in the UI). Yahoo currently gives no consensus for "
+                        "economic releases: it stays blank, never estimated by the terminal. For company results, "
+                        "consensus = expected earnings per share published by Yahoo.",
                    status=Status.PARTIAL if errors else Status.OK)
     return envelope({"start": start.isoformat(), "end": end.isoformat(), "events": events}, p, errors)
 

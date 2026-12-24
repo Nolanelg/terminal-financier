@@ -4,6 +4,7 @@ import { useEnv } from "@/lib/hooks";
 import { useReportProv } from "@/components/shell/Panel";
 import { ErrorState, Loading } from "@/components/ui/States";
 import { Seg } from "@/components/ui/Tabs";
+import { Pct } from "@/components/ui/Num";
 import { big, fmt } from "@/lib/format";
 import { useTerminal } from "@/state/store";
 
@@ -56,15 +57,15 @@ export default function CalendarWidget({ panel }: WidgetProps) {
       </div>
       <div className="flex-1 overflow-auto">
         {q.isLoading ? <Loading /> : q.isError && !q.data ? <ErrorState error={q.error} /> : (
-          <table className="dt">
-            <thead><tr><th className="l">Time</th><th className="l">Ctry</th><th className="l">Event</th><th className="l">Period</th><th>Actual</th><th>Consensus</th><th>Prior</th></tr></thead>
+          <table className={compact ? "dt [&_td]:!px-1 [&_th]:!px-1" : "dt"}>
+            <thead><tr><th className="l">Time</th><th className="l">Ctry</th><th className="l">Event</th>{!compact && <th className="l">Period</th>}<th>Actual</th><th title="Consensus">{compact ? "Cons." : "Consensus"}</th><th title="Company results only: earnings per share reported against expected, in % (Yahoo). Green = above, red = below. Blank when it does not match the two figures, or when the expected earnings are negative or below 0.10">Surprise</th><th>Prior</th></tr></thead>
             <tbody>{[...byDay.entries()].map(([day, evs]) => [
-              <tr key={day}><td className="group" colSpan={7}>{new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "short", year: "numeric" })} · {evs.length} events</td></tr>,
-              ...evs.map((e, i) => (
+              <tr key={day}><td className="group" colSpan={compact ? 7 : 8}>{new Date(day + "T12:00:00Z").toLocaleDateString("en-GB", { weekday: "long", day: "2-digit", month: "short", year: "numeric" })} · {evs.length} events</td></tr>,
+              ...evs.map((e, i) => { const period = e.period ?? (e.market_cap ? `cap ${big(e.market_cap, 0)}` : ""); return (
                 <tr key={day + i} className={e.type === "earnings" || e.type === "dividend" ? "clickable" : ""} onClick={() => e.symbol && setLink("A", e.symbol)}>
                   <td className="l num text-dim">{fmtTime(e)}</td>
                   <td className="l text-2xs">{e.type === "economic" || e.type === "central_bank" ? <span className="text-info">{e.country}</span> : <span className="sym">{e.symbol}</span>}</td>
-                  <td className="l">
+                  <td className={compact ? "l truncate w-full max-w-0 min-w-[80px]" : "l"} title={compact ? [e.title, period, e.timing].filter(Boolean).join(" · ") : undefined}>
                     {e.type === "central_bank" && <span className="chip text-amber border-amber/50 mr-1">CB</span>}
                     {e.type === "earnings" && <span className="chip text-violet mr-1">ERN</span>}
                     {e.type === "dividend" && <span className="chip text-up mr-1">DIV</span>}
@@ -72,18 +73,19 @@ export default function CalendarWidget({ panel }: WidgetProps) {
                     {e.url ? <a className="hover:underline" href={e.url} target="_blank" rel="noreferrer">{e.title}</a> : e.title}
                     {e.timing && <span className="text-mute text-2xs ml-1">{e.timing}</span>}
                   </td>
-                  <td className="l text-dim">{e.period ?? (e.market_cap ? `cap ${big(e.market_cap, 0)}` : "")}</td>
+                  {!compact && <td className="l text-dim">{period}</td>}
                   <td className="num text-fg">{e.type === "earnings" ? fmt(e.eps_actual) : e.actual ?? ""}</td>
                   <td className="num text-amber">{e.type === "earnings" ? fmt(e.eps_estimate) : e.consensus ?? ""}</td>
-                  <td className="num text-dim">{e.type === "earnings" ? (e.surprise_pct != null ? `${fmt(e.surprise_pct, 1)}% surp.` : "") : e.prior ?? ""}</td>
+                  <td>{e.type === "earnings" && e.surprise_pct != null && <Pct v={Number(e.surprise_pct.toFixed(1)) || 0} dp={1} />}</td>
+                  <td className="num text-dim">{e.prior ?? ""}</td>
                 </tr>
-              )),
+              ); }),
             ])}</tbody>
           </table>
         )}
         {q.data && events.length === 0 && <div className="empty">No event in this range for the selected filters.</div>}
       </div>
-      <div className="disclaimer px-1 border-t border-line">Consensus/estimates as published by Yahoo's calendar vendor — blank when none is published (never estimated here). Earnings dates may be provisional.</div>
+      <div className="disclaimer px-1 border-t border-line">Yahoo currently gives no consensus for economic releases: left blank, never estimated here. Surprise: company results only, left out when unreliable. Earnings dates may be provisional.</div>
     </div>
   );
 }
