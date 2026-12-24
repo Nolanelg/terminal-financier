@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from app.core.provenance import Provenance, Status, Timeliness, envelope
 from app.providers import stats
 from app.services.base import apply_meta, cached
-from app.services.macro_catalog import BY_ID, CATEGORIES, COUNTRIES, IMF_INDICATORS, SERIES, Series
+from app.services.macro_catalog import BY_ID, CATEGORIES, COUNTRIES, IMF_INDICATORS, POLARITY, SERIES, Series
 
 # Maximum normal age of the last observation per frequency before a series is flagged STALE.
 # Age is measured from the END of the last observed period.
@@ -90,7 +90,7 @@ def _meta(s: Series) -> dict:
     return {"id": s.id, "country": s.country, "country_name": COUNTRIES[s.country], "indicator": s.indicator,
             "name": s.name, "category": s.category, "provider": s.provider, "source": SOURCE_NAMES[s.provider],
             "unit": s.unit, "frequency": s.freq, "definition": s.definition,
-            "query": s.query}
+            "polarity": POLARITY.get(s.indicator, 0), "query": s.query}
 
 
 async def get_series(series_id: str) -> tuple[dict, dict]:
@@ -173,7 +173,7 @@ async def dashboard(country: str) -> dict:
             continue
         d = r["data"]
         rows.append({**{k: d[k] for k in ("id", "country", "indicator", "name", "category", "source", "unit",
-                                          "frequency", "definition", "latest", "previous", "change", "stale",
+                                          "frequency", "definition", "polarity", "latest", "previous", "change", "stale",
                                           "age_days")},
                      "points": d["points"][-60:], "status": r["provenance"]["status"],
                      "source_url": r["provenance"]["source_url"]})

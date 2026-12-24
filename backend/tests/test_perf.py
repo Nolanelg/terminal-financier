@@ -63,7 +63,19 @@ def test_sma_and_rsi():
 
 def test_zscore_flags_jump():
     closes = [100 * (1 + 0.001 * ((-1) ** i)) for i in range(300)] + [110]
-    assert perf.zscore_last_return(closes) > 5
+    assert perf.zscore_of_move(closes, 10) > 5
+    assert perf.zscore_of_move(closes, None) is None
+
+
+def test_zscore_has_the_sign_of_the_displayed_move():
+    # the last daily bar jumped, but the live quote shown to the user is down: the score must follow the quote
+    closes = [100 * (1 + 0.001 * ((-1) ** i)) for i in range(300)] + [110]
+    assert perf.zscore_of_move(closes, -1) < -2
+
+
+def test_yield_change_in_basis_points():
+    assert perf.yield_change_bp(5.0, 25.0) == pytest.approx(100)  # 4.00% -> 5.00%
+    assert perf.yield_change_bp(5.0, None) is None
 
 
 def test_align_correlation_beta():

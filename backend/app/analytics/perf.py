@@ -116,8 +116,14 @@ def rsi(values: Sequence[float], n: int = 14) -> float | None:
     return float(100 - 100 / (1 + ag / al))
 
 
-def zscore_last_return(closes: Sequence[float], lookback: int = 252) -> float | None:
-    """How unusual is the last daily return vs. the trailing distribution (excluding itself)."""
+def zscore_of_move(closes: Sequence[float], change_pct: float | None, lookback: int = 252) -> float | None:
+    """How unusual is the DISPLAYED day change vs. the trailing distribution of daily returns.
+
+    The last bar of a daily history can be older than the live quote, so its own return may belong to another
+    session (even with the opposite sign): the change shown next to the score is the one that must be scored.
+    """
+    if change_pct is None or change_pct <= -100:
+        return None
     r = log_returns(closes)
     if len(r) < 30:
         return None
@@ -125,7 +131,14 @@ def zscore_last_return(closes: Sequence[float], lookback: int = 252) -> float | 
     sd = np.std(hist, ddof=1)
     if sd == 0:
         return None
-    return float((r[-1] - hist.mean()) / sd)
+    return float((math.log1p(change_pct / 100) - hist.mean()) / sd)
+
+
+def yield_change_bp(level: float | None, relative_pct: float | None) -> float | None:
+    """Change of a yield in basis points, from its level now and its relative change in percent."""
+    if level is None or relative_pct is None or relative_pct <= -100:
+        return None
+    return (level - level / (1 + relative_pct / 100)) * 100
 
 
 def align_series(series: dict[str, list[dict]]) -> tuple[list[int], dict[str, list[float]]]:

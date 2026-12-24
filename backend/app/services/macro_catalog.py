@@ -18,6 +18,16 @@ IMF_CODES = {"US": "USA", "EA": "EURO", "FR": "FRA", "DE": "DEU", "UK": "GBR", "
 CATEGORIES = ["Growth", "Prices", "Labour", "Activity", "Trade", "Public finances", "Money & rates", "Sentiment"]
 
 
+# Is a rise good (+1) or bad (-1) news for the economy? Used only to colour changes in the UI; indicators left out
+# (policy rates, yields, money supply) have no obvious reading and stay neutral.
+POLARITY = {
+    "gdp_qoq": 1, "consumption_qoq": 1, "consumption_yoy": 1, "investment_qoq": 1, "investment_yoy": 1,
+    "payrolls_chg": 1, "ind_prod_yoy": 1, "retail_yoy": 1, "housing_starts": 1, "trade_balance": 1,
+    "deficit_gdp": 1, "esi": 1, "consumer_conf": 1,
+    "cpi_yoy": -1, "core_cpi_yoy": -1, "pce_core_yoy": -1, "unemployment": -1, "jobless_claims": -1, "debt_gdp": -1,
+}
+
+
 @dataclass(frozen=True)
 class Series:
     id: str

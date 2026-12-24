@@ -242,3 +242,19 @@ async def test_partial_page_without_statements_keeps_the_price(refused, company)
 async def test_company_page_fails_when_nothing_answers(refused, company):
     with pytest.raises(UpstreamError):
         await equity.profile("NOPE")
+
+
+async def test_symbol_left_out_of_a_good_answer_comes_from_history(monkeypatch):
+    async def quotes(symbols):
+        return [{"symbol": "USDEUR=X", "price": 0.93}]
+
+    async def history(symbol):
+        if symbol == "NOPE":
+            raise UpstreamError("yahoo", "unknown symbol")
+        return {"symbol": symbol, "price": 0.78, "price_source": "history"}, {}
+
+    monkeypatch.setattr(market.yahoo, "quotes", quotes)
+    monkeypatch.setattr(market, "_quote_from_history", history)
+    q, meta = await market.get_quotes(["USDEUR=X", "USDGBP=X", "NOPE"])
+    assert {s: r["price"] for s, r in q.items()} == {"USDEUR=X": 0.93, "USDGBP=X": 0.78}
+    assert not meta["stale"]
