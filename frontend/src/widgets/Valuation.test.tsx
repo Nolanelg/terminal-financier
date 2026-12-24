@@ -63,12 +63,12 @@ describe("Valuation panel", () => {
 
 const EURUSD = { from: "USD", price_currency: "EUR", quote_currency: "EUR", rate: 1.25, per_share: 0.8, pair: "EURUSD=X", as_of: 1797948067 };
 const GBPUSD = { from: "USD", price_currency: "GBp", quote_currency: "GBP", rate: 1.25, per_share: 80, pair: "GBPUSD=X", as_of: 1797948067 };
-type Over = { shares?: number; dividends?: object; unsuited?: string | null; currency?: string; price?: number; fx?: unknown; mcap?: number | null; eps?: number; pe?: number };
+type Over = { shares?: number; dividends?: object; unsuited?: string | null; currency?: string; price?: number; fx?: unknown; mcap?: number | null; eps?: number; pe?: number; beta?: number | null };
 const profile = (o: Over = {}) => ({
   provenance: prov, errors: [],
   data: {
     name: "X", price: o.price ?? 100, currency: o.currency ?? "EUR", fx: o.fx,
-    stats: { shares_outstanding: o.shares, market_cap: o.mcap === undefined ? 1000 : o.mcap }, valuation: { pe_ttm: o.pe }, fundamentals_ttm: { eps_ttm: o.eps }, dividends: o.dividends ?? {}, dcf_unsuited: o.unsuited ?? null,
+    stats: { shares_outstanding: o.shares, market_cap: o.mcap === undefined ? 1000 : o.mcap, beta: o.beta }, valuation: { pe_ttm: o.pe }, fundamentals_ttm: { eps_ttm: o.eps }, dividends: o.dividends ?? {}, dcf_unsuited: o.unsuited ?? null,
   },
 });
 const num = (s: string | null | undefined) => Number((s ?? "").replace(/,/g, "").match(/-?\d+(\.\d+)?/)?.[0]);
@@ -285,6 +285,82 @@ describe("Missing tax rate", () => {
     render(<Valuation panel={panel} />);
     expect(field(/Tax rate/).value).toBe("25");
     expect(screen.queryByTestId("tax-default")).toBeNull();
+  });
+});
+
+describe("Tax rate and beta of the WACC tab", () => {
+  const at = (symbol: string) => ({ i: "p", type: "valuation", x: 0, y: 0, w: 1, h: 1, config: { symbol } }) as never;
+  const company = (symbol: string, tax: number | null, beta: number | null, debt = 1000) => {
+    env[`/${symbol}/financials`] = fin({ tax, debt });
+    env[`/${symbol}/profile`] = profile({ shares: 10, beta }); // market cap: 1000
+  };
+  const values = () => ({ tax: field(/Tax rate/).value, beta: field(/Beta/).value });
+  const open = (symbol: string) => {
+    const view = render(<Valuation panel={at(symbol)} />);
+    openTab("WACC");
+    return { show: (s: string) => view.rerender(<Valuation panel={at(s)} />) };
+  };
+
+  it("start from the company's figures, with the same tax rate as the DCF", () => {
+    company("AAPL", 30, 1.244);
+    render(<Valuation panel={at("AAPL")} />);
+    const inDcf = field(/Tax rate/).value;
+    openTab("WACC");
+    expect(values()).toEqual({ tax: inDcf, beta: "1.24" });
+    expect(inDcf).toBe("30");
+    expect(kv("WACC")).toBe("6.95%"); // half equity at 4.2% + 1.24 x 5%, half debt at 5% x (1 - 30%)
+    expect(screen.queryByTestId("tax-default")).toBeNull();
+  });
+  it("keep 25% when the rate is missing, with the same warning as the DCF until it is changed", () => {
+    company("AAPL", null, 1.2);
+    render(<Valuation panel={at("AAPL")} />);
+    const warning = text("tax-default");
+    openTab("WACC");
+    expect(values().tax).toBe("25");
+    expect(text("tax-default")).toBe(warning);
+    fireEvent.change(field(/Tax rate/), { target: { value: "21" } });
+    expect(screen.queryByTestId("tax-default")).toBeNull();
+  });
+  it("follow the stock, even after a manual change, unlike the market assumptions", () => {
+    company("AAPL", 30, 1.2);
+    company("V", 18, 0.9);
+    const { show } = open("AAPL");
+    fireEvent.change(field(/Risk-free rate/), { target: { value: "3" } });
+    show("V");
+    expect(values()).toEqual({ tax: "18", beta: "0.9" });
+    fireEvent.change(field(/Tax rate/), { target: { value: "10" } });
+    fireEvent.change(field(/Beta/), { target: { value: "2" } });
+    show("AAPL");
+    expect(values()).toEqual({ tax: "30", beta: "1.2" });
+    show("V");
+    expect(values()).toEqual({ tax: "18", beta: "0.9" });
+    expect(field(/Risk-free rate/).value).toBe("3");
+  });
+  it("go back to a beta of 1.00, as announced, for a stock without beta", () => {
+    company("AAPL", 30, 1.8);
+    company("NEW", 30, null);
+    const { show } = open("AAPL");
+    expect(values().beta).toBe("1.8");
+    expect(screen.queryByText(/Beta unavailable/)).toBeNull();
+    show("NEW");
+    expect(values().beta).toBe("1");
+    expect(screen.getByText(/Beta unavailable.*1\.00/)).toBeTruthy();
+    expect(kv("WACC")).toBe("6.35%"); // half equity at 9.2%, half debt at 3.5%
+  });
+  it("keep a manual value when the data of the same stock are refreshed, and update the other one", () => {
+    company("AAPL", 30, 1.2);
+    const { show } = open("AAPL");
+    fireEvent.change(field(/Tax rate/), { target: { value: "21" } });
+    company("AAPL", 31, 1.4);
+    show("AAPL");
+    expect(values()).toEqual({ tax: "21", beta: "1.4" });
+    fireEvent.change(field(/Beta/), { target: { value: "0.7" } });
+    company("AAPL", 32, 1.5);
+    show("AAPL");
+    expect(values()).toEqual({ tax: "21", beta: "0.7" });
+    company("AAPL", null, null);
+    show("AAPL");
+    expect(values()).toEqual({ tax: "21", beta: "0.7" });
   });
 });
 

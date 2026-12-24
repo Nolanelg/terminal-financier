@@ -26,6 +26,11 @@ function NumIn({ label, value, onChange, step = 0.1, suffix = "%", scale = 100, 
   );
 }
 
+function TaxDefault({ rate }: { rate: number }) {
+  return <div className="text-warn text-2xs max-w-[230px]" data-testid="tax-default">
+    {pct(rate * 100, 0, false)} is a default assumption, not company data: the tax rate is missing in the latest annual statements.</div>;
+}
+
 /** An unknown net debt (empty field, or null once saved) is left out of the calculation, and the screen says so. */
 const debtKnown = (i: DcfInputs) => Number.isFinite(i.netDebt);
 const calcInputs = (i: DcfInputs): DcfInputs => (debtKnown(i) ? i : { ...i, netDebt: 0 });
@@ -71,9 +76,13 @@ export default function Valuation({ panel }: WidgetProps) {
   const [inp, setInp] = useState<DcfInputs | null>(null);
   useEffect(() => { setInp(seed?.inputs ?? null); }, [seed]);
   // WACC builder
-  const [w, setW] = useState({ rf: 0.042, beta: 1.0, erp: 0.05, kd: 0.05, tax: 0.25 });
-  useEffect(() => { if (p?.stats?.beta) setW((x) => ({ ...x, beta: Math.round(p.stats.beta * 100) / 100 })); }, [p?.stats?.beta]);
-  const ke = capm(w.rf, w.beta, w.erp);
+  const [w, setW] = useState({ rf: 0.042, erp: 0.05, kd: 0.05 });
+  // Beta and tax rate are the company's own, unless typed in: a typed value survives new data for the same stock only.
+  const [typed, setTyped] = useState<{ beta?: number; tax?: number }>({});
+  useEffect(() => setTyped({}), [symbol]);
+  const beta = typed.beta ?? (p?.stats?.beta ? Math.round(p.stats.beta * 100) / 100 : 1);
+  const tax = typed.tax ?? seed?.inputs.taxRate ?? 0.25;
+  const ke = capm(w.rf, beta, w.erp);
   // The DCF stays in the currency of the statements; only the result is converted, to be compared with the price.
   const price = p?.price;
   const fcur = f?.currency, qcur = p?.currency;
@@ -87,7 +96,7 @@ export default function Valuation({ panel }: WidgetProps) {
   const mcapRate: number | null = !!fcur && fcur === qcur ? 1 : fx?.rate ?? null;
   const equity = mcap !== null && mcapRate !== null ? mcap * mcapRate : NaN; // in the currency of the debt
   const debt = f ? (f.statements.balance.TotalDebt?.[f.periods[f.periods.length - 1]] ?? NaN) : NaN;
-  const waccCalc = wacc({ equity, debt, ke, kd: w.kd, tax: w.tax });
+  const waccCalc = wacc({ equity, debt, ke, kd: w.kd, tax });
 
   const scenarios: Scenario[] = (panel.config?.scenarios as Scenario[]) ?? [];
   const unsuited: string | null = p?.dcf_unsuited ?? null; // activity of a bank or an insurer
@@ -161,8 +170,7 @@ export default function Valuation({ panel }: WidgetProps) {
               <NumIn label="EBIT margin Y1" value={inp.marginStart} onChange={set("marginStart")} blank />
               <NumIn label="EBIT margin Yn" value={inp.marginEnd} onChange={set("marginEnd")} blank />
               <NumIn label="Tax rate" value={inp.taxRate} onChange={set("taxRate")} />
-              {seed.taxMissing && inp.taxRate === seed.inputs.taxRate && <div className="text-warn text-2xs max-w-[230px]" data-testid="tax-default">
-                {pct(inp.taxRate * 100, 0, false)} is a default assumption, not company data: the tax rate is missing in the latest annual statements.</div>}
+              {seed.taxMissing && inp.taxRate === seed.inputs.taxRate && <TaxDefault rate={inp.taxRate} />}
               <NumIn label="D&A / revenue" value={inp.daPct} onChange={set("daPct")} />
               <NumIn label="Capex / revenue" value={inp.capexPct} onChange={set("capexPct")} />
               <NumIn label="ΔNWC / Δrevenue" value={inp.nwcPct} onChange={set("nwcPct")} title="Working-capital investment as a share of incremental revenue" />
@@ -217,10 +225,11 @@ export default function Valuation({ panel }: WidgetProps) {
           <div className="max-w-[520px] space-y-1">
             <div className="section-title">Cost of equity (CAPM) & WACC</div>
             <NumIn label="Risk-free rate" value={w.rf} onChange={(v) => setW({ ...w, rf: v })} title="e.g. 10Y government yield in the cash-flow currency (see Fixed Income module)" />
-            <NumIn label="Beta" value={w.beta} onChange={(v) => setW({ ...w, beta: v })} step={0.05} suffix="" scale={1} />
+            <NumIn label="Beta" value={beta} onChange={(v) => setTyped({ ...typed, beta: v })} step={0.05} suffix="" scale={1} />
             <NumIn label="Equity risk premium" value={w.erp} onChange={(v) => setW({ ...w, erp: v })} />
             <NumIn label="Pre-tax cost of debt" value={w.kd} onChange={(v) => setW({ ...w, kd: v })} />
-            <NumIn label="Tax rate" value={w.tax} onChange={(v) => setW({ ...w, tax: v })} />
+            <NumIn label="Tax rate" value={tax} onChange={(v) => setTyped({ ...typed, tax: v })} />
+            {seed.taxMissing && tax === seed.inputs.taxRate && <TaxDefault rate={tax} />}
             <div className="kv mt-2">
               <div>Cost of equity Ke = rf + β·ERP</div><div>{pct(ke * 100, 2, false)}</div>
               <div>Equity (market cap)</div><div>{big(mcap)} {mcapCcy}{mcapCcy !== fcur && Number.isFinite(equity) && ` = ${big(equity)} ${fcur}`}</div>
