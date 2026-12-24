@@ -52,6 +52,20 @@ async def get_quotes(symbols: list[str]) -> tuple[dict[str, dict], dict]:
         "error": next((m["error"] for m in metas if m["error"]), None)}
 
 
+async def require_quotes(groups: tuple[str, ...]) -> None:
+    """UpstreamError unless Yahoo gives current quotes for all these groups (an older copy does not count).
+
+    The quotes are asked alone, under the key the monitors use: nothing is asked twice when they then read them, and a
+    refusal is not followed by one price history per symbol."""
+    async def ask(group: str) -> None:
+        symbols = sorted(s for s, _ in GROUPS[group]())
+        rows, meta = await cached("yq:" + ",".join(symbols), QUOTE_TTL, lambda: yahoo.quotes(symbols))
+        if meta["stale"] or not rows:
+            raise UpstreamError(yahoo.PID, f"no current quotes ({meta['error'] or 'empty answer'})")
+
+    await asyncio.gather(*(ask(g) for g in groups))
+
+
 async def check_previous_close(q: dict) -> dict:
     """Indices only: shares are not known to be affected, would cost one request each, and markets that never really
     close (currencies, crypto, futures) have no undisputed previous close."""

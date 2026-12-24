@@ -20,6 +20,7 @@ from app.services import market
 DISCLAIMER = ("Automated, rule-based summary of public data. Facts, calculations and interpretations are labelled. "
               "Not investment advice; no forecast is implied.")
 KEY_FIGURES = ("^GSPC", "^STOXX50E", "^TNX", "EURUSD=X", "GC=F", "CL=F", "BTC-USD", "^VIX")
+PRICE_GROUPS = ("indices", "us_yields", "fx", "commodities", "crypto")
 YIELDS = {s for s, *_ in ins.US_YIELDS}
 
 
@@ -87,14 +88,12 @@ async def _row_with_tech(rows: list[dict]) -> list[dict]:
 
 
 async def briefing() -> dict:
-    groups = await asyncio.gather(*(market.monitor(g) for g in ("indices", "us_yields", "fx", "commodities",
-                                                                "crypto")), return_exceptions=True)
-    names = ["indices", "us_yields", "fx", "commodities", "crypto"]
+    groups = await asyncio.gather(*(market.monitor(g) for g in PRICE_GROUPS), return_exceptions=True)
     data: dict = {"generated_at": datetime.now(timezone.utc).isoformat(), "sections": {}, "unusual": [],
                   "statements": [], "disclaimer": DISCLAIMER}
     errors = []
     all_rows = []
-    for n, g in zip(names, groups):
+    for n, g in zip(PRICE_GROUPS, groups):
         if isinstance(g, BaseException):
             errors.append(f"{n}: {g}")
             continue
@@ -138,13 +137,15 @@ async def briefing() -> dict:
     return envelope(data, p, errors)
 
 
-async def agenda() -> dict:
-    """What is next and what to read. Apart from ``briefing`` so that a slow feed never delays the prices."""
+async def agenda(own: bool = True) -> dict:
+    """What is next and what to read. Apart from ``briefing`` so that a slow feed never delays the prices.
+    ``own=False`` leaves out the dates of the user's instruments (portfolio, watchlist)."""
     from app.services import calendar, news
 
     now, today = datetime.now(timezone.utc), date.today()
     cal, feed = await asyncio.gather(
-        calendar.calendar(today, today + timedelta(days=7), {"economic", "earnings", "central_banks", "own"}),
+        calendar.calendar(today, today + timedelta(days=7),
+                          {"economic", "earnings", "central_banks"} | ({"own"} if own else set())),
         news.feed(hours=48), return_exceptions=True)
     data: dict = {"events": [], "news": []}
     errors = []

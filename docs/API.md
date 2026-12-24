@@ -64,6 +64,13 @@ Erreurs : `400` paramètre invalide · `404` ressource inconnue / non couverte (
 | | `/api/news` | `q`, `asset` (equities, rates, fx, commodities, crypto, macro, central_banks), `country`, `sector`, `source`, `category`, `symbol`, `hours`, `limit`, `gdelt` |
 | | `/api/calendar` | `start`, `end` (≤ 62 jours), `kinds=economic,earnings,central_banks,own`, `region` |
 
+## Historique quotidien
+| GET | Route | Réponse |
+|---|---|---|
+| | `/api/history` | Tous les jours depuis la première photo : `saved`, `missed` ou `waiting` (aujourd'hui), avec la raison de l'attente et l'heure du prochain essai |
+| | `/api/history/{AAAA-MM-JJ}` | La photo telle qu'elle a été enregistrée ; `404` si le jour est manqué |
+| | `/api/history/{AAAA-MM-JJ}/since` | Prix actuels des chiffres clés et des mouvements inhabituels de cette photo, écart en % ou en points de base |
+
 ## Portefeuille
 | Méthode | Route |
 |---|---|

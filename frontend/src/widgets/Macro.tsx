@@ -16,7 +16,7 @@ const FREQ: Record<string, string> = { D: "Daily", W: "Weekly", M: "Monthly", Q:
 /** Green or red by what the change means for the economy (a rise in unemployment is red), not by its sign. */
 const newsClass = (r: Row) => dirClass((r.change ?? 0) * r.polarity);
 
-function periodLabel(date: string, f: string) {
+export function periodLabel(date: string, f: string) {
   if (f === "Q") return `${date.slice(0, 4)}Q${Math.floor((Number(date.slice(5, 7)) - 1) / 3) + 1}`;
   if (f === "A") return date.slice(0, 4);
   if (f === "M") return date.slice(0, 7);

@@ -137,6 +137,11 @@ class Cache:
         old = self.peek(key)
         return old if old is not None and time.time() - old[1] < SWR_MAX_AGE else None
 
+    async def settle(self) -> None:
+        """Wait for the background refreshes in progress (a failed one is logged, and reported by the next call)."""
+        if self._background:
+            await asyncio.wait(list(self._background.values()))
+
     def _refresh_in_background(self, key: str, fetcher: Callable[[], Awaitable[Any]], persist: bool) -> None:
         if key in self._background:
             return

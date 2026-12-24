@@ -57,8 +57,8 @@ D'autres sites peuvent aussi refuser l'accès. Le panneau `SRC` montre l'état d
 
 Une seule interface, pilotée au clavier, avec des panneaux déplaçables : marchés mondiaux, fiches actions, états
 financiers, valorisation (DCF), ETF, taux et courbes, devises, matières premières, macroéconomie, banques centrales,
-crypto, actualités, calendrier, portefeuille et alertes. Chaque panneau indique d'où vient la donnée et de quand
-elle date.
+crypto, actualités, calendrier, portefeuille, alertes et historique quotidien (`HIST`). Chaque panneau indique d'où
+vient la donnée et de quand elle date.
 
 ### Installer et lancer
 
@@ -177,8 +177,8 @@ Other sites may refuse access too. The `SRC` panel shows the state of each sourc
 ### What it does
 
 One keyboard-driven screen with movable panels: world markets, stock pages, financial statements, valuation (DCF),
-ETFs, rates and curves, FX, commodities, macro, central banks, crypto, news, calendar, portfolio and alerts. Every
-panel shows where its data comes from and how old it is.
+ETFs, rates and curves, FX, commodities, macro, central banks, crypto, news, calendar, portfolio, alerts and a daily
+history (`HIST`). Every panel shows where its data comes from and how old it is.
 
 ### Install and run
 

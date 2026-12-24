@@ -50,6 +50,21 @@ Yahoo renvoie aussi `TotalRevenue` et `DilutedEPS` vides. Le chiffre d'affaires 
 `GrossProfit`) ; à défaut, il vient de la SEC, comme le BPA, pour les sociétés cotées aux États-Unis. `line_sources`
 donne l'origine de chaque ligne concernée.
 
+## Historique quotidien
+`services/history.py` enregistre une photo par jour, en heure locale du PC, dans la table `daily_snapshots` de
+`data/terminal.db` (environ 33 Ko par photo, soit 12 Mo par an).
+- **Quand** : quelques secondes après le démarrage, même sans page ouverte, puis après minuit si le terminal reste
+  ouvert. La photo de minuit contient les derniers cours connus à cette heure-là ; l'heure de chaque cotation est notée.
+- Si Yahoo refuse les cours, rien n'est enregistré, même si l'écran affiche alors des prix tirés de l'historique : nouvel
+  essai toutes les 15 minutes.
+- Si une partie secondaire manque (macro, calendrier, un flux d'actualités, un instrument), le reste est enregistré et
+  la liste `missing` dit ce qui manque.
+- **Définitif** : la base refuse toute modification d'une photo, et `Clear cache` n'y touche pas. Un jour manqué reste
+  vide, il n'est jamais reconstitué.
+- **Privé** : `data/` et `*.db` sont ignorés par git, et une mise à jour (`git pull`) n'y touche pas. Le portefeuille et la
+  watchlist ne figurent pas dans les photos.
+- **Docker** : l'heure du conteneur est UTC ; ajouter `TZ=Europe/Paris` dans `.env` pour avoir l'heure de Paris.
+
 ## Dépannage
 | Symptôme | Cause probable | Action |
 |---|---|---|
@@ -60,5 +75,5 @@ donne l'origine de chaque ligne concernée.
 | Flux RSS en erreur | URL modifiée ou blocage | Mettre à jour `providers/news.py` |
 
 ## Sauvegarde
-Toutes les données personnelles (portefeuilles, alertes, espaces de travail, réglages) sont dans
+Toutes les données personnelles (portefeuilles, alertes, espaces de travail, réglages, historique quotidien) sont dans
 `data/terminal.db`. Copier ce fichier suffit (serveur arrêté, ou via `sqlite3 data/terminal.db ".backup x.db"`).

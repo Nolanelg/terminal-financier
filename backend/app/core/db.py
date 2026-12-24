@@ -79,6 +79,21 @@ CREATE TABLE IF NOT EXISTS workspaces (
 );
 """
 
+# One snapshot per day, final: the two triggers refuse to change or to replace a line that is already there.
+HISTORY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS daily_snapshots (
+    day TEXT PRIMARY KEY,
+    taken_at TEXT NOT NULL,
+    missing INTEGER NOT NULL DEFAULT 0,
+    data TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS daily_snapshots_no_change BEFORE UPDATE ON daily_snapshots
+BEGIN SELECT RAISE(ABORT, 'a daily snapshot is final'); END;
+CREATE TRIGGER IF NOT EXISTS daily_snapshots_no_replace BEFORE INSERT ON daily_snapshots
+WHEN EXISTS (SELECT 1 FROM daily_snapshots WHERE day = NEW.day)
+BEGIN SELECT RAISE(ABORT, 'a daily snapshot is final'); END;
+"""
+
 
 class Database:
     def __init__(self, path: Path | str):
@@ -89,7 +104,7 @@ class Database:
         self._conn.execute("PRAGMA foreign_keys=ON")
         if self.path != ":memory:":
             self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.executescript(SCHEMA)
+        self._conn.executescript(SCHEMA + HISTORY_SCHEMA)
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:

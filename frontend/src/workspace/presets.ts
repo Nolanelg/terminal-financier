@@ -142,6 +142,12 @@ export const PRESETS: Workspace[] = [
       P("sources", 12, 0, 12, 38),
     ],
   },
+  {
+    id: "history", name: "History", preset: true, panels: [
+      P("history", 0, 0, 14, 38),
+      P("briefing", 14, 0, 10, 38),
+    ],
+  },
 ];
 
 export const DEFAULT_LINKS: Record<LinkGroup, string> = { A: "AAPL", B: "BTC-USD", C: "^GSPC", D: "GC=F" };

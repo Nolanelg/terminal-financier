@@ -26,16 +26,18 @@ log = logging.getLogger("terminal")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from app.services import alerts
+    from app.services import alerts, history
 
     if not get_settings().sec_user_agent:
         log.warning("SEC EDGAR: no contact set. Put TF_SEC_USER_AGENT=\"TerminalFinancier/1.0 your@email\" "
                     "in .env, otherwise the SEC may refuse requests (US filings/fundamentals).")
-    task = None
-    if get_settings().alerts_enabled and not get_settings().offline:
-        task = asyncio.create_task(alerts.engine_loop())
+    tasks = []
+    if not get_settings().offline:
+        tasks.append(asyncio.create_task(history.loop()))
+        if get_settings().alerts_enabled:
+            tasks.append(asyncio.create_task(alerts.engine_loop()))
     yield
-    if task:
+    for task in tasks:
         task.cancel()
     from app.core.http import get_http
 
@@ -54,11 +56,11 @@ async def upstream_error(_: Request, exc: UpstreamError):
 
 
 def _include_routers() -> None:
-    from app.api import (alerts, calendar, centralbanks, crypto, equity, etf, macro, market, news,
+    from app.api import (alerts, calendar, centralbanks, crypto, equity, etf, history, macro, market, news,
                          portfolio, rates, system, workspace)
 
     for mod in (system, market, equity, etf, crypto, rates, macro, centralbanks, news, calendar, portfolio,
-                alerts, workspace):
+                alerts, history, workspace):
         app.include_router(mod.router)
 
 

@@ -6,7 +6,7 @@ import { Move, Pct } from "@/components/ui/Num";
 import { fmt, ts } from "@/lib/format";
 import { useTerminal } from "@/state/store";
 
-interface Statement { kind: "fact" | "calculation" | "interpretation"; text: string }
+export interface Statement { kind: "fact" | "calculation" | "interpretation"; text: string }
 interface Brief {
   generated_at: string;
   statements: Statement[];
@@ -16,6 +16,20 @@ interface Brief {
 }
 
 const CHIP: Record<string, string> = { fact: "chip-fact", calculation: "chip-calc", interpretation: "chip-interp" };
+
+/** Facts, calculations and interpretations, each with its label. */
+export function Statements({ items }: { items: Statement[] }) {
+  return (
+    <div className="space-y-1">
+      {items.map((s, i) => (
+        <div key={i} className="flex gap-1.5 items-start">
+          <span className={`chip ${CHIP[s.kind]} mt-[1px]`} title={s.kind}>{s.kind.slice(0, 4)}</span>
+          <span className="text-fg leading-4">{s.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export default function Briefing(_: WidgetProps) {
   const q = useEnv<Brief>("/api/briefing", { refresh: 300_000 });
@@ -32,14 +46,7 @@ export default function Briefing(_: WidgetProps) {
         <span className="text-amber font-semibold uppercase tracking-wider">Morning briefing</span>
         <span className="text-mute num text-2xs">{ts(d.generated_at)}</span>
       </div>
-      <div className="space-y-1">
-        {d.statements.map((s, i) => (
-          <div key={i} className="flex gap-1.5 items-start">
-            <span className={`chip ${CHIP[s.kind]} mt-[1px]`} title={s.kind}>{s.kind.slice(0, 4)}</span>
-            <span className="text-fg leading-4">{s.text}</span>
-          </div>
-        ))}
-      </div>
+      <Statements items={d.statements} />
       <div>
         <div className="section-title">Largest moves (cross-asset)</div>
         {movers.map((m) => (

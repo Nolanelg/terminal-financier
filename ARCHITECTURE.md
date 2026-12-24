@@ -52,12 +52,12 @@ relaie `/api` vers FastAPI (port 8000).
 ```
 backend/
   app/
-    main.py              app FastAPI, routeurs, service du frontend compilé, cycle de vie (moteur d'alertes)
+    main.py              app FastAPI, routeurs, service du frontend compilé, cycle de vie (alertes, photo quotidienne)
     config.py            paramètres (variables d'environnement TF_*)
     core/                http.py · cache.py · db.py · provenance.py · registry.py · context.py
     providers/           yahoo.py · stats.py · sec.py · crypto.py · news.py · cbsites.py
     services/            market · equity · etf · crypto · rates · macro(+catalog) · centralbanks · news ·
-                         calendar · portfolio · alerts · insights · instruments (univers curatés)
+                         calendar · portfolio · alerts · insights · history · instruments (univers curatés)
     analytics/           perf.py (rendements, vol, drawdown, RSI, z-score, corrélation, bêta, HHI)
                          portfolio.py (coût moyen, P&L réalisé, TWR, import CSV)
     api/                 un routeur par module
@@ -69,7 +69,7 @@ frontend/
     workspace/           presets.ts · WorkspaceGrid.tsx · sync.ts
     components/          shell/ (TopBar, TickerTape, CommandBar, NavBar, WorkspaceTabs, StatusBar, Help, Panel)
                          ui/ (DataTable, SourceBadge, Spark, Tabs, Num, States) · charts/ (PriceChart, EChart)
-    widgets/             28 panneaux + registry.ts
+    widgets/             29 panneaux + registry.ts
   e2e/                   test de navigation dans un vrai navigateur
 scripts/                 start.sh · start.ps1 · dev.sh
 docs/                    API.md · MODULES.md · MAINTENANCE.md
@@ -102,7 +102,7 @@ Le composant `SourceBadge` l'affiche dans l'en-tête de chaque panneau (survol =
 
 ### Base SQLite (`core/db.py`)
 Tables : `cache`, `kv` (réglages, watchlist, filtres sauvegardés), `portfolios`, `transactions`, `alerts`,
-`alert_events`, `workspaces`. Fichier : `data/terminal.db` (ignoré par git).
+`alert_events`, `workspaces`, `daily_snapshots` (une photo par jour, jamais modifiée). Fichier : `data/terminal.db` (ignoré par git).
 
 ## 5. Système de commandes
 
@@ -115,8 +115,8 @@ recherche de titres (`/api/market/search`, débouncée, mise en cache 1 h).
 ## 6. Espaces de travail
 
 - Grille de 24 colonnes, lignes de 22 px ; panneaux déplaçables par leur barre de titre, redimensionnables.
-- 14 préréglages (Daily Briefing, Global Markets, Equity Research, Macro Research, Fixed Income, Crypto, Portfolio,
-  ETF, FX & Commodities, News, Calendar, Central Banks, Valuation, Alerts & Sources) ; « Save as » crée une copie
+- 15 préréglages (Daily Briefing, Global Markets, Equity Research, Macro Research, Fixed Income, Crypto, Portfolio,
+  ETF, FX & Commodities, News, Calendar, Central Banks, Valuation, Alerts & Sources, History) ; « Save as » crée une copie
   personnelle ; « Reset » restaure un préréglage.
 - **Groupes de liaison** A (orange), B (bleu), C (vert), D (violet) : les panneaux d'une même couleur partagent
   le titre sélectionné (cliquer le carré coloré pour changer de groupe).
