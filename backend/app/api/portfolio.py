@@ -75,6 +75,11 @@ async def valuation(pid: int):
     return await ps.valuation(pid)
 
 
+@router.get("/{pid}/var")
+async def value_at_risk(pid: int):
+    return await ps.value_at_risk(pid)
+
+
 @router.get("/{pid}/analytics")
 async def analytics(pid: int):
     return await ps.analytics(pid)

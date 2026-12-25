@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import bisect
+import time
 from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
 from app.analytics import perf
 from app.analytics import portfolio as pa
+from app.analytics import var
 from app.core.db import get_db
 from app.core.provenance import Provenance, Status, Timeliness, envelope
 from app.services.base import apply_meta, cached
@@ -267,6 +269,95 @@ async def valuation(pid: int) -> dict:
 
 def pa_hhi(weights: list[float]) -> float | None:
     return perf.hhi(weights) if weights else None
+
+
+def _now() -> float:
+    return time.time()
+
+
+def _session_closes(h: dict) -> dict[int, float]:
+    """Close of each finished session (days since 1970, date of the exchange): today's may still be running."""
+    off = h.get("utc_offset") or 0
+    today = perf.session_days([{"t": int(_now())}], off)[0]
+    return {d: b["c"] for d, b in zip(perf.session_days(h["bars"], off), h["bars"]) if d < today and b["c"] > 0}
+
+
+def _iso(day: int) -> str:
+    return datetime.fromtimestamp(day * 86400, tz=timezone.utc).date().isoformat()
+
+
+async def value_at_risk(pid: int) -> dict:
+    """Possible 1-day loss: today's positions put through the daily moves of the last 2 years."""
+    val = (await valuation(pid))["data"]
+    base = val["portfolio"]["base_currency"]
+    rows = {r["symbol"]: r for r in val["positions"] if r["open"]}
+
+    async def hist(symbol: str) -> dict | None:
+        try:
+            return (await get_history(symbol, "2y", "1d"))[0]
+        except Exception:
+            return None
+
+    hists = dict(zip(rows, await asyncio.gather(*(hist(s) for s in rows))))
+    ccy = {s: _quote_ccy_adjust(h.get("currency") or rows[s]["quote_currency"], 0)[0] for s, h in hists.items() if h}
+    pairs = {c: fx_symbol(c, base) for c in set(ccy.values()) if c and c != base}
+    rates = dict(zip(pairs, await asyncio.gather(*(hist(p) for p in pairs.values()))))
+
+    prices: dict[str, dict[int, float]] = {}
+    left: list[dict] = []
+    for s, r in rows.items():
+        why, closes = None, _session_closes(hists[s]) if hists[s] else {}
+        cur = ccy.get(s)
+        if not r["market_value_base"]:
+            why = "no current price" if r["price"] is None else f"no {r['quote_currency']}/{base} exchange rate"
+        elif not closes:
+            why = "no price history"
+        elif cur != base and not rates.get(cur):
+            why = f"no {cur}/{base} exchange rate"
+        else:
+            closes = var.in_base(closes, _session_closes(rates[cur]) if cur != base else None)
+            if len(closes) <= var.MIN_RETURNS:
+                why = f"only {len(closes)} sessions of history, {var.MIN_RETURNS + 1} needed"
+            elif max(closes) * 86400 < _now() - 15 * 86400:
+                why = f"history stops on {_iso(max(closes))}"
+        if why:
+            left.append({"symbol": s, "value": r["market_value_base"] or r["cost_base"] or None, "reason": why})
+        else:
+            prices[s] = closes
+    kept = sum(rows[s]["market_value_base"] for s in prices)
+    total = kept + sum(x["value"] or 0 for x in left)
+    for x in left:
+        value = x.pop("value")
+        x["weight"] = value / total * 100 if value else None
+    too_much = any(x["weight"] is None for x in left) or sum(x["weight"] or 0 for x in left) > var.MAX_LEFT_OUT * 100
+
+    reason, days, rets = None, [], []
+    if not rows:
+        reason = "No open position."
+    elif too_much:
+        names = "; ".join(f"{x['symbol']} ({'unknown value' if x['weight'] is None else format(x['weight'], '.1f') + '%'}"
+                          f"): {x['reason']}" for x in left)
+        reason = f"{names}. No figure is given when more than {var.MAX_LEFT_OUT:.0%} of the portfolio is missing."
+    else:
+        weights = {s: rows[s]["market_value_base"] / kept for s in prices}
+        days, rets = var.portfolio_returns(prices, weights)
+        if len(rets) < var.MIN_RETURNS:
+            reason = f"only {len(rets)} daily returns common to all positions, {var.MIN_RETURNS} needed."
+    levels = []
+    for level in var.LEVELS if reason is None else ():
+        t = var.tail(rets, level)
+        levels.append({"level": level, "days_beyond": t["days_beyond"], "var_pct": t["var"] * 100,
+                       "var_amount": t["var"] * kept, "beyond_pct": t["beyond"] * 100, "beyond_amount": t["beyond"] * kept})
+    data = {"portfolio_id": pid, "available": reason is None, "reason": reason, "base_currency": base, "value": kept,
+            "returns": len(rets), "first": _iso(days[0]) if days else None, "last": _iso(days[-1]) if days else None,
+            "levels": levels, "left_out": left}
+    p = Provenance(source="Computed by the terminal from your positions and Yahoo Finance daily closes & FX",
+                   source_id="yahoo", timeliness=Timeliness.EOD, currency=base, frequency="D",
+                   as_of=datetime.fromtimestamp(days[-1] * 86400, tz=timezone.utc) if days else None,
+                   note="Historical simulation: past daily returns with the current weights, in the base currency. Price "
+                        "only, cash excluded, today's session excluded. Not the maximum loss.",
+                   status=Status.UNAVAILABLE if reason else Status.PARTIAL if left else Status.OK)
+    return envelope(data, p, [])
 
 
 async def analytics(pid: int, years: int = 3) -> dict:

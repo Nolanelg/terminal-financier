@@ -79,7 +79,7 @@ Erreurs : `400` paramètre invalide · `404` ressource inconnue / non couverte (
 | GET/POST | `/api/portfolios/{id}/transactions` (une transaction ou `{"rows":[…]}`) |
 | DELETE | `/api/portfolios/{id}/transactions/{tx_id}` |
 | POST | `/api/portfolios/{id}/import` (multipart `file`, `?dry_run=true`) |
-| GET | `/api/portfolios/{id}/export` (CSV) · `/valuation` · `/analytics` |
+| GET | `/api/portfolios/{id}/export` (CSV) · `/valuation` · `/analytics` · `/var` (perte possible sur 1 jour) |
 
 Format CSV : `date,symbol,type,quantity,price,fees,currency,note` — `type` ∈ BUY, SELL, DIVIDEND (montant total
 dans `price`), DEPOSIT, WITHDRAWAL, FEE. Séparateur `,` `;` ou tabulation ; virgule décimale acceptée.

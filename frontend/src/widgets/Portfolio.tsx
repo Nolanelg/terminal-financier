@@ -12,6 +12,7 @@ import { PriceHistoryNote } from "@/components/ui/SourceBadge";
 import { EChart, AX, TOOLTIP, PALETTE } from "@/components/charts/EChart";
 import { big, dirClass, fmt, pct, px, signed, NA } from "@/lib/format";
 import { useTerminal } from "@/state/store";
+import { ValueAtRisk } from "./PortfolioVar";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 interface Port { id: number; name: string; base_currency: string; benchmark: string; n_tx: number }
@@ -29,7 +30,7 @@ export default function Portfolio({ panel }: WidgetProps) {
   const ana = useEnv<any>(pid && (tab === "performance" || tab === "risk") ? `/api/portfolios/${pid}/analytics` : null);
   const txs = useQuery({ queryKey: ["tx", pid], queryFn: () => api.get<Tx[]>(`/api/portfolios/${pid}/transactions`), enabled: !!pid && tab === "transactions" });
   useReportProv(val.data);
-  const refresh = () => { qc.invalidateQueries({ queryKey: [`/api/portfolios/${pid}/valuation`] }); qc.invalidateQueries({ queryKey: [`/api/portfolios/${pid}/analytics`] }); qc.invalidateQueries({ queryKey: ["tx", pid] }); qc.invalidateQueries({ queryKey: ["ports"] }); };
+  const refresh = () => { qc.invalidateQueries({ queryKey: [`/api/portfolios/${pid}/valuation`] }); qc.invalidateQueries({ queryKey: [`/api/portfolios/${pid}/analytics`] }); qc.invalidateQueries({ queryKey: [`/api/portfolios/${pid}/var`] }); qc.invalidateQueries({ queryKey: ["tx", pid] }); qc.invalidateQueries({ queryKey: ["ports"] }); };
   const create = useMutation({ mutationFn: (b: { name: string; base_currency: string; benchmark: string }) => api.post<Port>("/api/portfolios", b),
     onSuccess: (p) => { qc.invalidateQueries({ queryKey: ["ports"] }); setCfg(panel.i, { pid: p.id }); } });
   if (ports.isLoading) return <Loading />;
@@ -96,6 +97,7 @@ export default function Portfolio({ panel }: WidgetProps) {
               ]} />)}
             {tab === "allocation" && <Allocation alloc={v.allocation} />}
             {tab === "performance" && (ana.isLoading ? <Loading label="Rebuilding history" /> : ana.isError ? <ErrorState error={ana.error} /> : ana.data && <Perf a={ana.data.data} base={s.base_currency} />)}
+            {tab === "risk" && v.positions.length > 0 && <ValueAtRisk pid={pid!} />}
             {tab === "risk" && (ana.isLoading ? <Loading label="Computing risk" /> : ana.isError ? <ErrorState error={ana.error} /> : ana.data && <Risk a={ana.data.data} summary={s} />)}
             {tab === "transactions" && (txs.isLoading ? <Loading /> : (
               <table className="dt"><thead><tr><th className="l">Date</th><th className="l">Type</th><th className="l">Symbol</th><th>Qty</th><th>Price / amount</th><th>Fees</th><th className="l">Ccy</th><th className="l">Note</th><th></th></tr></thead>
