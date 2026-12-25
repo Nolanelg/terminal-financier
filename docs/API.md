@@ -57,6 +57,7 @@ Erreurs : `400` paramètre invalide · `404` ressource inconnue / non couverte (
 | | `/api/rates/curve/{US\|EA\|UK}` · `/api/rates/sovereigns` · `/api/rates/key` |
 | | `/api/macro/catalog` · `/api/macro/series/{id}?start=` · `/api/macro/dashboard/{country}` · `/api/macro/compare/{imf_indicator}` |
 | | `/api/centralbanks` |
+| | `/api/cot` : positions nettes CFTC de 8 marchés à terme, une ligne par catégorie d'intervenants, avec 3 ans d'historique ; `last` = date des positions, `missing` = ce qui manque |
 
 ## Actualités & calendrier
 | GET | Route | Paramètres |

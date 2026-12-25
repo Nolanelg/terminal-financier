@@ -30,7 +30,7 @@ function shortLabel(l: string) {
     "News & research": "News", "Economic data": "Economy", "Fixed income & yield curves": "Fixed Inc.", "ETF & funds": "ETF/Funds",
     "Crypto markets": "Crypto", "Forex & commodities": "FX/Cmdty", "Central banks": "Central Bk", "Portfolio manager": "Portfolio",
     "Economic & earnings calendar": "Calendar", "Valuation workspace": "Valuation", "Alerts & data sources": "Alerts/Src",
-    "Daily history": "History",
+    "Daily history": "History", "Futures positioning (CFTC)": "Futures",
   };
   return map[l] ?? l;
 }

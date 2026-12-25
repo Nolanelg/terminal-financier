@@ -111,6 +111,7 @@ it("opens with HIST in a workspace of its own, added after the existing ones", (
   expect(parseCommand("HIST")).toEqual({ kind: "workspace", id: "history" });
   expect(parseCommand("NEW HIST")).toEqual({ kind: "addWidget", type: "history" });
   expect(WIDGETS.history.mnemo).toBe("HIST");
-  expect(PRESETS[PRESETS.length - 1].id).toBe("history");
-  expect(PRESETS.slice(0, -1).some((w) => w.panels.some((p) => p.type === "history"))).toBe(false);
+  const at = PRESETS.findIndex((w) => w.id === "history");
+  expect(at).toBeGreaterThan(0);
+  expect(PRESETS.slice(0, at).some((w) => w.panels.some((p) => p.type === "history"))).toBe(false);
 });

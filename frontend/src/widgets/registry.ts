@@ -45,6 +45,7 @@ export const WIDGETS: Record<string, WidgetDef> = {
   centralbanks: { type: "centralbanks", title: "Central Banks", mnemo: "CB", desc: "Policy rates, decisions, meetings, balance sheets", w: 15, h: 30, component: L(() => import("./CentralBanks")) },
   alerts: { type: "alerts", title: "Alerts", mnemo: "ALRT", desc: "Price, change, macro, earnings, news, crypto alerts", w: 12, h: 24, component: L(() => import("./Alerts")) },
   history: { type: "history", title: "History", mnemo: "HIST", desc: "What the terminal showed each day, against current prices", w: 14, h: 30, component: L(() => import("./History")) },
+  cot: { type: "cot", title: "Futures Positioning (COT)", mnemo: "COT", desc: "CFTC net positions of funds and asset managers, 3-year history", w: 14, h: 30, component: L(() => import("./Cot")) },
   compare: { type: "compare", title: "Compare", mnemo: "COMP", desc: "Normalized performance, risk & correlation", w: 16, h: 14, component: L(() => import("./Compare")) },
   sources: { type: "sources", title: "Data Sources", mnemo: "SRC", desc: "Provider health, quotas, terms", w: 12, h: 24, component: L(() => import("./Sources")) },
 };

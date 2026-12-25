@@ -148,6 +148,12 @@ export const PRESETS: Workspace[] = [
       P("briefing", 14, 0, 10, 38),
     ],
   },
+  {
+    id: "cot", name: "Positioning", preset: true, panels: [
+      P("cot", 0, 0, 15, 30),
+      P("commodities", 15, 0, 9, 30),
+    ],
+  },
 ];
 
 export const DEFAULT_LINKS: Record<LinkGroup, string> = { A: "AAPL", B: "BTC-USD", C: "^GSPC", D: "GC=F" };

@@ -56,11 +56,11 @@ async def upstream_error(_: Request, exc: UpstreamError):
 
 
 def _include_routers() -> None:
-    from app.api import (alerts, calendar, centralbanks, crypto, equity, etf, history, macro, market, news,
+    from app.api import (alerts, calendar, centralbanks, cot, crypto, equity, etf, history, macro, market, news,
                          portfolio, rates, system, workspace)
 
     for mod in (system, market, equity, etf, crypto, rates, macro, centralbanks, news, calendar, portfolio,
-                alerts, history, workspace):
+                alerts, history, cot, workspace):
         app.include_router(mod.router)
 
 

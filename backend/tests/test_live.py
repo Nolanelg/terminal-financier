@@ -45,6 +45,16 @@ async def test_live_treasury_boe_sec_coingecko():
     assert (await crypto.cg_global())["dominance"]["btc"] > 10
 
 
+async def test_live_cftc_positions():
+    from app.services import cot
+
+    env = await cot.report()
+    rows = env["data"]["rows"]
+    assert len(rows) == 14 and not env["data"]["missing"] and not env["errors"]
+    assert all(r["net"] == r["long"] - r["short"] and r["oi"] > 0 and len(r["history"]) > 140 for r in rows)
+    assert all(0 <= r["rank_3y"] <= 100 and r["change_1w"] is not None for r in rows)
+
+
 async def test_live_central_bank_calendars_and_rss():
     from app.providers import cbsites, news
 

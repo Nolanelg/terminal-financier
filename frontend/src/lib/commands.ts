@@ -45,6 +45,7 @@ export const MODULES: ModuleCmd[] = [
   { cmd: "VAL", aliases: ["DCFM", "VALUATION"], ws: "valuation", label: "Valuation workspace" },
   { cmd: "ALRT", aliases: ["ALERTS", "ALERT"], ws: "alerts", label: "Alerts & data sources" },
   { cmd: "HIST", aliases: ["HISTORY"], ws: "history", label: "Daily history" },
+  { cmd: "COT", aliases: [], ws: "cot", label: "Futures positioning (CFTC)" },
   { cmd: "SRC", aliases: ["SOURCES", "STATUS", "DQ"], ws: "alerts", label: "Data sources & quality" },
 ];
 
@@ -80,7 +81,7 @@ export const WIDGET_ALIASES: Record<string, string> = {
   CURVE: "yieldcurve", RATES: "rates", ECO: "macro", MACRO: "macro", ECST: "macrochart", CRYPTO: "crypto", FX: "fx",
   CMDTY: "commodities", ETF: "etf", PORT: "portfolio", CAL: "calendar", ALRT: "alerts", CB: "centralbanks",
   WATCH: "watchlist", W: "watchlist", COMP: "compare", SRC: "sources", FIL: "filings", BRIEF: "briefing", RV: "peers",
-  HIST: "history",
+  HIST: "history", COT: "cot",
 };
 
 const lookup = new Map<string, ModuleCmd>();

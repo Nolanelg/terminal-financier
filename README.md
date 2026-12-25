@@ -57,8 +57,8 @@ D'autres sites peuvent aussi refuser l'accès. Le panneau `SRC` montre l'état d
 
 Une seule interface, pilotée au clavier, avec des panneaux déplaçables : marchés mondiaux, fiches actions, états
 financiers, valorisation (DCF), ETF, taux et courbes, devises, matières premières, macroéconomie, banques centrales,
-crypto, actualités, calendrier, portefeuille, alertes et historique quotidien (`HIST`). Chaque panneau indique d'où
-vient la donnée et de quand elle date.
+crypto, actualités, calendrier, portefeuille, alertes, historique quotidien (`HIST`) et positions sur les futures (`COT`).
+Chaque panneau indique d'où vient la donnée et de quand elle date.
 
 ### Installer et lancer
 
@@ -106,6 +106,7 @@ personnel et non commercial**.
 | FMI, Banque mondiale | Macro mondiale | Citer la source (Banque mondiale : CC BY 4.0) |
 | US Treasury, Bank of England | Courbes de taux | Domaine public US / Open Government Licence |
 | SEC EDGAR | Dépôts et comptes des sociétés US | Adresse de contact obligatoire, 10 requêtes/s max |
+| CFTC | Positions sur les futures (COT) | Données publiques américaines ; citer la CFTC |
 | CoinGecko | Crypto | Mention « Data provided by CoinGecko » obligatoire |
 | Alternative.me | Indice Fear & Greed crypto | Mention de la source à côté de la donnée |
 | GDELT | Actualités mondiales | Libre, en citant GDELT |
@@ -177,8 +178,8 @@ Other sites may refuse access too. The `SRC` panel shows the state of each sourc
 ### What it does
 
 One keyboard-driven screen with movable panels: world markets, stock pages, financial statements, valuation (DCF),
-ETFs, rates and curves, FX, commodities, macro, central banks, crypto, news, calendar, portfolio, alerts and a daily
-history (`HIST`). Every panel shows where its data comes from and how old it is.
+ETFs, rates and curves, FX, commodities, macro, central banks, crypto, news, calendar, portfolio, alerts, a daily
+history (`HIST`) and futures positioning (`COT`). Every panel shows where its data comes from and how old it is.
 
 ### Install and run
 

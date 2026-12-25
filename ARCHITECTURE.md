@@ -55,9 +55,9 @@ backend/
     main.py              app FastAPI, routeurs, service du frontend compilé, cycle de vie (alertes, photo quotidienne)
     config.py            paramètres (variables d'environnement TF_*)
     core/                http.py · cache.py · db.py · provenance.py · registry.py · context.py
-    providers/           yahoo.py · stats.py · sec.py · crypto.py · news.py · cbsites.py
+    providers/           yahoo.py · stats.py · sec.py · crypto.py · news.py · cbsites.py · cftc.py
     services/            market · equity · etf · crypto · rates · macro(+catalog) · centralbanks · news ·
-                         calendar · portfolio · alerts · insights · history · instruments (univers curatés)
+                         calendar · portfolio · alerts · insights · history · cot · instruments (univers curatés)
     analytics/           perf.py (rendements, vol, drawdown, RSI, z-score, corrélation, bêta, HHI)
                          portfolio.py (coût moyen, P&L réalisé, TWR, import CSV)
     api/                 un routeur par module
@@ -69,7 +69,7 @@ frontend/
     workspace/           presets.ts · WorkspaceGrid.tsx · sync.ts
     components/          shell/ (TopBar, TickerTape, CommandBar, NavBar, WorkspaceTabs, StatusBar, Help, Panel)
                          ui/ (DataTable, SourceBadge, Spark, Tabs, Num, States) · charts/ (PriceChart, EChart)
-    widgets/             29 panneaux + registry.ts
+    widgets/             30 panneaux + registry.ts
   e2e/                   test de navigation dans un vrai navigateur
 scripts/                 start.sh · start.ps1 · dev.sh
 docs/                    API.md · MODULES.md · MAINTENANCE.md
@@ -115,8 +115,9 @@ recherche de titres (`/api/market/search`, débouncée, mise en cache 1 h).
 ## 6. Espaces de travail
 
 - Grille de 24 colonnes, lignes de 22 px ; panneaux déplaçables par leur barre de titre, redimensionnables.
-- 15 préréglages (Daily Briefing, Global Markets, Equity Research, Macro Research, Fixed Income, Crypto, Portfolio,
-  ETF, FX & Commodities, News, Calendar, Central Banks, Valuation, Alerts & Sources, History) ; « Save as » crée une copie
+- 16 préréglages (Daily Briefing, Global Markets, Equity Research, Macro Research, Fixed Income, Crypto, Portfolio,
+  ETF, FX & Commodities, News, Calendar, Central Banks, Valuation, Alerts & Sources, History,
+  Positioning) ; « Save as » crée une copie
   personnelle ; « Reset » restaure un préréglage.
 - **Groupes de liaison** A (orange), B (bleu), C (vert), D (violet) : les panneaux d'une même couleur partagent
   le titre sélectionné (cliquer le carré coloré pour changer de groupe).

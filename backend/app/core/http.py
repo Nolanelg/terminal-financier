@@ -59,6 +59,7 @@ HOST_POLICIES: dict[str, tuple[int, float]] = {
     "data.sec.gov": (2, 0.15),
     "api.gdeltproject.org": (1, 5.5),
     "ec.europa.eu": (3, 0.1),
+    "publicreporting.cftc.gov": (2, 0.2),
     "data-api.ecb.europa.eu": (3, 0.1),
     "www.imf.org": (2, 0.2),
 }
