@@ -6,7 +6,7 @@ vi.mock("@/lib/hooks", () => ({
   useEnv: (path: string | null) => {
     const key = Object.keys(env).find((k) => path?.includes(k));
     const data = key ? env[key] : undefined;
-    return { data, isLoading: false, isPlaceholderData: !!env.placeholder, isError: !!path && !data, error: new Error("HTTP 429"), refetch: () => {} };
+    return { data, isLoading: false, isPlaceholderData: !!env.placeholder, isError: !!path && !data && !env.loading, error: new Error("HTTP 429"), refetch: () => {} };
   },
 }));
 import Valuation from "./Valuation";
@@ -321,11 +321,11 @@ describe("Tax rate and beta of the WACC tab", () => {
     fireEvent.change(field(/Tax rate/), { target: { value: "21" } });
     expect(screen.queryByTestId("tax-default")).toBeNull();
   });
-  it("follow the stock, even after a manual change, unlike the market assumptions", () => {
+  it("follow the stock, even after a manual change, unlike the equity risk premium", () => {
     company("AAPL", 30, 1.2);
     company("V", 18, 0.9);
     const { show } = open("AAPL");
-    fireEvent.change(field(/Risk-free rate/), { target: { value: "3" } });
+    fireEvent.change(field(/Equity risk premium/), { target: { value: "6" } });
     show("V");
     expect(values()).toEqual({ tax: "18", beta: "0.9" });
     fireEvent.change(field(/Tax rate/), { target: { value: "10" } });
@@ -334,7 +334,7 @@ describe("Tax rate and beta of the WACC tab", () => {
     expect(values()).toEqual({ tax: "30", beta: "1.2" });
     show("V");
     expect(values()).toEqual({ tax: "18", beta: "0.9" });
-    expect(field(/Risk-free rate/).value).toBe("3");
+    expect(field(/Equity risk premium/).value).toBe("6");
   });
   it("go back to a beta of 1.00, as announced, for a stock without beta", () => {
     company("AAPL", 30, 1.8);
@@ -361,6 +361,145 @@ describe("Tax rate and beta of the WACC tab", () => {
     company("AAPL", null, null);
     show("AAPL");
     expect(values()).toEqual({ tax: "21", beta: "0.7" });
+  });
+});
+
+describe("Risk-free rate of the WACC tab", () => {
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86400_000).toISOString().slice(0, 10);
+  const DAY = daysAgo(2);
+  const SOURCES: Record<string, string> = { US: "US Treasury (Daily Par Yield Curve Rates)", EA: "ECB Data Portal (YC dataset)", UK: "Bank of England (IADB)" };
+  /** Answer of /api/rates/curve/{country}, as the yield curve panel reads it. */
+  const curve = (country: string, ...points: [string, number | null][]) => ({
+    provenance: { ...prov, source: SOURCES[country] }, errors: [], data: { country, history: points.map(([date, long]) => ({ date, long, short: 1 })) },
+  });
+  const company = (symbol: string, currency: string | null, priced = currency ?? "USD") => {
+    const statements = fin({ debt: 1000 });
+    env[`/${symbol}/financials`] = { ...statements, data: { ...statements.data, currency } };
+    env[`/${symbol}/profile`] = profile({ shares: 10, beta: 1, currency: priced, fx: { ...EURUSD, from: currency, price_currency: priced, quote_currency: priced, rate: 1 } });
+  };
+  const at = (symbol: string) => ({ i: "p", type: "valuation", x: 0, y: 0, w: 1, h: 1, config: { symbol } }) as never;
+  const open = (symbol: string) => {
+    const view = render(<Valuation panel={at(symbol)} />);
+    openTab("WACC");
+    return { show: (s: string) => view.rerender(<Valuation panel={at(s)} />) };
+  };
+  const rate = () => field(/Risk-free rate/).value;
+  const type = (value: string) => fireEvent.change(field(/Risk-free rate/), { target: { value } });
+  const allCurves = () => {
+    env["/rates/curve/US"] = curve("US", [DAY, 5.04]);
+    env["/rates/curve/EA"] = curve("EA", [DAY, 3.12]);
+    env["/rates/curve/UK"] = curve("UK", [DAY, 4.97]);
+  };
+
+  it.each([["USD", "5.04", "US Treasury"], ["EUR", "3.12", "ECB"], ["GBP", "4.97", "Bank of England"]])(
+    "is the 10-year government rate in %s, with its source and date", (currency, value, source) => {
+      allCurves();
+      company("X", currency);
+      open("X");
+      expect(rate()).toBe(value);
+      expect(text("rf-source")).toContain(source);
+      expect(text("rf-source")).toContain(DAY);
+      expect(screen.queryByTestId("rf-default")).toBeNull();
+    });
+  it("follows the currency of the statements, not that of the price", () => {
+    allCurves();
+    company("SHEL.L", "USD", "GBP");
+    open("SHEL.L");
+    expect(rate()).toBe("5.04");
+  });
+  it("is the one used in the WACC, and in the DCF once sent there", () => {
+    env["/rates/curve/US"] = curve("US", [DAY, 5.04]);
+    company("X", "USD");
+    open("X");
+    expect(rate()).toBe("5.04");
+    expect(kv("Cost of equity Ke = rf + β·ERP")).toBe("10.04%");
+    expect(kv("WACC")).toBe("6.90%"); // half equity at 10.04%, half debt at 5% x (1 - 25%)
+    fireEvent.click(screen.getByText(/Use this WACC/));
+    openTab("DCF");
+    expect(field(/^WACC/).value).toBe("6.9");
+  });
+  it("is the latest one published, with its own date, when the last day has no 10-year point", () => {
+    env["/rates/curve/UK"] = curve("UK", [daysAgo(4), 4.9], [daysAgo(3), 4.95], [daysAgo(1), null]);
+    company("X", "GBP");
+    open("X");
+    expect(rate()).toBe("4.95");
+    expect(text("rf-source")).toContain(daysAgo(3));
+  });
+  it("says when the latest rate is old", () => {
+    env["/rates/curve/US"] = curve("US", [daysAgo(9), 5.04]);
+    company("X", "USD");
+    const { show } = open("X");
+    expect(text("rf-source")).not.toMatch(/old/i); // the Bank of England publishes about a week late
+    env["/rates/curve/US"] = curve("US", [daysAgo(20), 5.04]);
+    show("X");
+    expect(rate()).toBe("5.04");
+    expect(text("rf-source")).toMatch(/old/i);
+  });
+  it.each([["JPY", /default assumption.*no 10-year.*JPY/i], [null, /default assumption.*currency.*unknown/i]])(
+    "stays at 4.2%% with a warning when the currency is %s", (currency, message) => {
+      allCurves();
+      company("7203.T", currency);
+      open("7203.T");
+      expect(rate()).toBe("4.2");
+      expect(text("rf-default")).toMatch(message);
+      expect(screen.queryByTestId("rf-source")).toBeNull();
+    });
+  it.each([["the source refuses", undefined], ["the curve is empty", curve("EA")], ["it has no 10-year point", curve("EA", [DAY, null])]])(
+    "stays at 4.2%% with a warning when %s", (_, answer) => {
+      env["/rates/curve/EA"] = answer;
+      company("X", "EUR");
+      open("X");
+      expect(rate()).toBe("4.2");
+      expect(kv("WACC")).toBe("6.48%"); // half equity at 9.2%, half debt at 3.75%
+      expect(text("rf-default")).toMatch(/default assumption.*euro area.*unavailable/i);
+    });
+  it("says that the rate is still loading, and never shows the one of the previous currency", () => {
+    env.loading = true;
+    company("X", "EUR");
+    const { show } = open("X");
+    expect(rate()).toBe("4.2");
+    expect(text("rf-default")).toMatch(/loading/i);
+    env["/rates/curve/EA"] = curve("US", [DAY, 5.04]); // what the screen keeps while the new answer is on its way
+    show("X");
+    expect(rate()).toBe("4.2");
+    expect(text("rf-default")).toMatch(/loading/i);
+    env["/rates/curve/EA"] = curve("EA", [DAY, 3.12]);
+    show("X");
+    expect(rate()).toBe("3.12");
+    expect(screen.queryByTestId("rf-default")).toBeNull();
+  });
+  it("keeps a typed rate when the data are refreshed or another tab is opened, and drops it with the stock", () => {
+    allCurves();
+    company("AAPL", "USD");
+    company("SAP.DE", "EUR");
+    const { show } = open("AAPL");
+    type("3.5");
+    expect(kv("Cost of equity Ke = rf + β·ERP")).toBe("8.50%");
+    expect(text("rf-source")).toMatch(/by hand.*5\.04%/i); // the source is that of the market rate, not of the typed one
+    env["/rates/curve/US"] = curve("US", [DAY, 5.2]);
+    company("AAPL", "USD");
+    show("AAPL");
+    expect(rate()).toBe("3.5");
+    delete env["/rates/curve/US"]; // refused this time
+    show("AAPL");
+    expect(rate()).toBe("3.5");
+    openTab("DCF");
+    openTab("WACC");
+    expect(rate()).toBe("3.5");
+    show("SAP.DE");
+    expect(rate()).toBe("3.12");
+    expect(text("rf-source")).not.toMatch(/by hand/i);
+    allCurves();
+    show("AAPL");
+    expect(rate()).toBe("5.04");
+  });
+  it("needs no warning once a rate is typed for a currency that is not covered", () => {
+    company("7203.T", "JPY");
+    open("7203.T");
+    type("2");
+    expect(screen.queryByTestId("rf-default")).toBeNull();
+    type("4.2");
+    expect(screen.queryByTestId("rf-default")).toBeNull(); // the user's own choice now
   });
 });
 

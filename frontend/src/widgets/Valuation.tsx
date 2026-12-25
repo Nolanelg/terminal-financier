@@ -7,6 +7,7 @@ import { ErrorState, Loading } from "@/components/ui/States";
 import { Tabs } from "@/components/ui/Tabs";
 import { PriceHistoryNote } from "@/components/ui/SourceBadge";
 import { LineSources } from "./LineSources";
+import { RiskFreeNote, useRiskFree } from "./RiskFree";
 import { big, fmt, pct, px, ts, NA } from "@/lib/format";
 import { enc } from "@/lib/api";
 import { capm, compsValuation, dcf, DCF_UNSUITED, ddmGordon, ddmTwoStage, noDcf, sensitivity, upside, wacc, type DcfInputs } from "@/lib/valuation";
@@ -76,13 +77,16 @@ export default function Valuation({ panel }: WidgetProps) {
   const [inp, setInp] = useState<DcfInputs | null>(null);
   useEffect(() => { setInp(seed?.inputs ?? null); }, [seed]);
   // WACC builder
-  const [w, setW] = useState({ rf: 0.042, erp: 0.05, kd: 0.05 });
-  // Beta and tax rate are the company's own, unless typed in: a typed value survives new data for the same stock only.
-  const [typed, setTyped] = useState<{ beta?: number; tax?: number }>({});
+  const [w, setW] = useState({ erp: 0.05, kd: 0.05 });
+  // Beta, tax rate and risk-free rate are those of the company, unless typed in: a typed value survives new data for
+  // the same stock only.
+  const [typed, setTyped] = useState<{ beta?: number; tax?: number; rf?: number }>({});
   useEffect(() => setTyped({}), [symbol]);
   const beta = typed.beta ?? (p?.stats?.beta ? Math.round(p.stats.beta * 100) / 100 : 1);
   const tax = typed.tax ?? seed?.inputs.taxRate ?? 0.25;
-  const ke = capm(w.rf, beta, w.erp);
+  const riskFree = useRiskFree(f?.currency);
+  const rf = typed.rf ?? riskFree.value;
+  const ke = capm(rf, beta, w.erp);
   // The DCF stays in the currency of the statements; only the result is converted, to be compared with the price.
   const price = p?.price;
   const fcur = f?.currency, qcur = p?.currency;
@@ -224,7 +228,10 @@ export default function Valuation({ panel }: WidgetProps) {
         {tab === "wacc" && (
           <div className="max-w-[520px] space-y-1">
             <div className="section-title">Cost of equity (CAPM) & WACC</div>
-            <NumIn label="Risk-free rate" value={w.rf} onChange={(v) => setW({ ...w, rf: v })} title="e.g. 10Y government yield in the cash-flow currency (see Fixed Income module)" />
+            <div className="flex flex-wrap items-center gap-x-2">
+              <NumIn label="Risk-free rate" value={rf} onChange={(v) => setTyped({ ...typed, rf: v })} title="10-year government rate in the currency of the statements" />
+              <RiskFreeNote rf={riskFree} typed={typed.rf !== undefined} />
+            </div>
             <NumIn label="Beta" value={beta} onChange={(v) => setTyped({ ...typed, beta: v })} step={0.05} suffix="" scale={1} />
             <NumIn label="Equity risk premium" value={w.erp} onChange={(v) => setW({ ...w, erp: v })} />
             <NumIn label="Pre-tax cost of debt" value={w.kd} onChange={(v) => setW({ ...w, kd: v })} />
