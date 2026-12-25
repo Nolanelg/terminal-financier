@@ -283,37 +283,53 @@ async def history(symbol: str, range_: str, interval: str) -> dict:
     return envelope({**h, "stats": stats}, p)
 
 
-async def compare(symbols: list[str], range_: str = "1y") -> dict:
+def _round4(values: list[float | None]) -> list[float | None]:
+    return [None if v is None else round(v, 4) for v in values]
+
+
+async def compare(symbols: list[str], range_: str = "1y", window: int | None = None) -> dict:
     hs = await asyncio.gather(*(get_history(s, range_, "1d") for s in symbols), return_exceptions=True)
     series: dict[str, list[dict]] = {}
     errors = []
-    names = {}
+    names, offsets, kinds = {}, {}, set()
     for s, h in zip(symbols, hs):
         if isinstance(h, BaseException):
             errors.append(f"{s}: {h}")
             continue
         series[s] = h[0]["bars"]
         names[s] = h[0].get("name")
+        offsets[s] = h[0].get("utc_offset") or 0
+        kinds.add(h[0].get("instrument_type"))
     if not series:
         return envelope({"dates": [], "series": {}, "stats": {}, "correlation": {}},
                         Provenance(**YAHOO, status=Status.ERROR), errors)
-    dates, aligned = perf.align_series(series)
+    dates, aligned = perf.align_series(series, offsets)
+    periods = 365 if kinds == {"CRYPTOCURRENCY"} else 252
     stats = {}
     for s, closes in aligned.items():
         stats[s] = {
             "name": names.get(s),
             "total_return": perf.pct(closes[-1], closes[0]) if closes else None,
-            "vol": perf.annualized_vol(closes),
+            "vol": perf.annualized_vol(closes, periods),
             "max_drawdown": perf.max_drawdown(closes)["max_drawdown"] if closes else None,
-            "sharpe_rf0": perf.sharpe(closes),
+            "sharpe_rf0": perf.sharpe(closes, periods=periods),
         }
     out = {
         "dates": dates,
         "series": {s: [round(x, 4) for x in perf.normalize(c)] for s, c in aligned.items()},
         "stats": stats,
         "correlation": perf.correlation_matrix(aligned),
-        "note": "Series aligned on common trading days (UTC dates), rebased to 100, local currencies, price return.",
+        "note": "Series aligned on common trading days (date of each exchange), rebased to 100, local currencies, "
+                "price return.",
     }
+    if window:
+        first = symbols[0] if symbols[0] in aligned else None  # never another reference than the first of the list
+        out["rolling"] = {
+            "window": window, "periods": periods, "returns": max(len(dates) - 1, 0), "reference": first,
+            "vol": {s: _round4(perf.rolling_vol(c, window, periods)) for s, c in aligned.items()},
+            "corr": {s: _round4(perf.rolling_corr(aligned[first], c, window)) for s, c in aligned.items()
+                     if s != first} if first else {},
+        }
     return envelope(out, Provenance(**YAHOO, timeliness=Timeliness.EOD, frequency="D",
                                     status=Status.PARTIAL if errors else Status.OK), errors)
 

@@ -63,6 +63,41 @@ def annualized_vol(closes: Sequence[float], periods: int = 252) -> float | None:
     return float(np.std(r, ddof=1) * math.sqrt(periods) * 100)
 
 
+def _aligned_returns(closes: Sequence[float]) -> np.ndarray:
+    """Daily log returns, one per session: not a number around a price that is not positive (WTI in April 2020)."""
+    a = np.asarray(closes, dtype=float)
+    return np.diff(np.log(np.where(a > 0, a, np.nan)))
+
+
+def _numbers(values: Iterable[float]) -> list[float | None]:
+    return [float(x) if math.isfinite(x) else None for x in values]
+
+
+def _windows(closes: Sequence[float], window: int) -> np.ndarray | None:
+    """One line of ``window`` daily log returns per complete window, or None if there is none."""
+    r = _aligned_returns(closes) if len(closes) > window else []
+    return np.lib.stride_tricks.sliding_window_view(r, window) if len(r) >= window else None
+
+
+def rolling_vol(closes: Sequence[float], window: int, periods: int = 252) -> list[float | None]:
+    """Annualised volatility (%) of the last ``window`` daily returns at each close; None until the window is full."""
+    w = _windows(closes, window)
+    if w is None:
+        return [None] * len(closes)
+    return [None] * window + _numbers(w.std(axis=1, ddof=1) * math.sqrt(periods) * 100)
+
+
+def rolling_corr(a: Sequence[float], b: Sequence[float], window: int) -> list[float | None]:
+    """Correlation of the last ``window`` daily returns of two aligned series; None until the window is full, or
+    when one of the prices does not move."""
+    wa, wb = _windows(a, window), _windows(b, window)
+    if wa is None or wb is None:
+        return [None] * len(a)
+    da, db = wa - wa.mean(axis=1, keepdims=True), wb - wb.mean(axis=1, keepdims=True)
+    norm = np.sqrt((da ** 2).sum(axis=1) * (db ** 2).sum(axis=1))
+    return [None] * window + _numbers(x / n if n > 1e-15 else math.nan for x, n in zip((da * db).sum(axis=1), norm))
+
+
 def max_drawdown(values: Sequence[float]) -> dict:
     """Max drawdown in % with peak / trough indices."""
     peak_v, peak_i = -math.inf, 0
@@ -141,11 +176,22 @@ def yield_change_bp(level: float | None, relative_pct: float | None) -> float | 
     return (level - level / (1 + relative_pct / 100)) * 100
 
 
-def align_series(series: dict[str, list[dict]]) -> tuple[list[int], dict[str, list[float]]]:
-    """Inner-join several bar lists on their (UTC day) date. Returns dates and aligned closes."""
+def session_days(bars: list[dict], utc_offset: int) -> list[int]:
+    """Date of each bar (days since 1970) in the calendar of its exchange: in UTC, Sydney, Auckland and (in summer)
+    currencies open on the day before. ``utc_offset`` is the one of today; the bars of the other season are one hour
+    off, hence the hour added, except to the last bar, which can be stamped at the latest trade."""
+    last = len(bars) - 1
+    return [(b["t"] + utc_offset + (3600 if i < last else 0)) // 86400 for i, b in enumerate(bars)]
+
+
+def align_series(series: dict[str, list[dict]], utc_offsets: dict[str, int] | None = None,
+                 ) -> tuple[list[int], dict[str, list[float]]]:
+    """Inner-join several bar lists on their date: UTC day, or session date when ``utc_offsets`` is given.
+    Returns dates and aligned closes."""
     by_day: dict[str, dict[int, float]] = {}
     for name, bars in series.items():
-        by_day[name] = {b["t"] // 86400: b["c"] for b in bars if b.get("c") is not None}
+        days = [b["t"] // 86400 for b in bars] if utc_offsets is None else session_days(bars, utc_offsets[name])
+        by_day[name] = {d: b["c"] for d, b in zip(days, bars) if b.get("c") is not None}
     common = set.intersection(*(set(d) for d in by_day.values())) if by_day else set()
     days = sorted(common)
     return [d * 86400 for d in days], {n: [by_day[n][d] for d in days] for n in by_day}
@@ -153,10 +199,13 @@ def align_series(series: dict[str, list[dict]]) -> tuple[list[int], dict[str, li
 
 def correlation_matrix(aligned: dict[str, list[float]]) -> dict:
     names = list(aligned)
-    rets = [log_returns(aligned[n]) for n in names]
-    if not names or min((len(r) for r in rets), default=0) < 10:
+    if len(names) < 2:
         return {"names": names, "matrix": []}
-    m = np.corrcoef(np.vstack(rets))
+    rets = np.vstack([_aligned_returns(aligned[n]) for n in names])
+    rets = rets[:, np.isfinite(rets).all(axis=0)]
+    if rets.shape[1] < 10:
+        return {"names": names, "matrix": []}
+    m = np.corrcoef(rets)
     return {"names": names, "matrix": [[round(float(x), 4) for x in row] for row in m]}
 
 

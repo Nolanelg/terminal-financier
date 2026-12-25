@@ -8,15 +8,18 @@ import { EChart, AX, TOOLTIP } from "@/components/charts/EChart";
 import { useTerminal } from "@/state/store";
 import { enc } from "@/lib/api";
 import { fmt, pct, dirClass } from "@/lib/format";
+import { RollingView, type Rolling } from "./CompareRolling";
 
-interface Cmp { dates: number[]; series: Record<string, number[]>; stats: Record<string, { name: string; total_return: number; vol: number; max_drawdown: number; sharpe_rf0: number }>; correlation: { names: string[]; matrix: number[][] }; note: string }
+interface Cmp { rolling?: Rolling; dates: number[]; series: Record<string, number[]>; stats: Record<string, { name: string; total_return: number; vol: number; max_drawdown: number; sharpe_rf0: number }>; correlation: { names: string[]; matrix: number[][] }; note: string }
 
 export default function Compare({ panel }: WidgetProps) {
   const syms = (panel.config?.symbols as string[]) ?? ["^GSPC", "^STOXX50E", "^N225"];
   const range = (panel.config?.range as string) ?? "1y";
+  const rolling = panel.config?.view === "rolling";
+  const window = panel.config?.window === 90 ? 90 : 30;
   const setCfg = useTerminal((s) => s.setPanelConfig);
   const [input, setInput] = useState("");
-  const q = useEnv<Cmp>(syms.length ? `/api/market/compare?symbols=${syms.map(enc).join(",")}&range=${range}` : null);
+  const q = useEnv<Cmp>(syms.length ? `/api/market/compare?symbols=${syms.map(enc).join(",")}&range=${range}${rolling ? `&window=${window}` : ""}` : null);
   useReportProv(q.data);
   const d = q.data?.data;
   const opt = useMemo(() => d ? ({
@@ -31,9 +34,13 @@ export default function Compare({ panel }: WidgetProps) {
           <input className="inp w-[90px]" placeholder="+ symbol" value={input} onChange={(e) => setInput(e.target.value)} />
         </form>
         <Seg opts={["3mo", "6mo", "ytd", "1y", "2y", "5y", "10y"]} value={range as never} onChange={(r) => setCfg(panel.i, { range: r })} />
+        <Seg opts={[{ id: "perf", label: "Performance" }, { id: "rolling", label: "Rolling" }]} value={rolling ? "rolling" : "perf"} onChange={(v) => setCfg(panel.i, { view: v })} />
+        {rolling && <Seg opts={[{ id: "30", label: "30 sessions" }, { id: "90", label: "90 sessions" }]} value={String(window) as "30" | "90"} onChange={(n) => setCfg(panel.i, { window: Number(n) })} />}
         {syms.map((s) => <button key={s} className="chip hover:text-down" onClick={() => setCfg(panel.i, { symbols: syms.filter((x) => x !== s) })}>{s} ✕</button>)}
       </div>
-      {q.isLoading ? <Loading /> : q.isError && !q.data ? <ErrorState error={q.error} /> : d && (
+      {q.isLoading ? <Loading /> : q.isError && !q.data ? <ErrorState error={q.error} /> : d && rolling ? (
+        d.rolling?.window === window ? <RollingView symbols={syms} dates={d.dates} r={d.rolling} /> : <Loading />
+      ) : d && (
         <div className="flex flex-1 min-h-0">
           <div className="flex-1 min-w-0"><EChart option={opt as never} /></div>
           <div className="w-[300px] flex-none overflow-auto border-l border-line">

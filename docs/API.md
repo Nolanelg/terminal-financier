@@ -30,7 +30,7 @@ Erreurs : `400` paramètre invalide · `404` ressource inconnue / non couverte (
 | | `/api/market/heatmap/{universe}` | `world`, `sectors_us`, `us_megacaps`, `cac40` |
 | | `/api/market/history/{symbol}` | `range` (1d…max), `interval` (1m…3mo) |
 | | `/api/market/quotes` | `symbols=A,B,C` (≤ 100) |
-| | `/api/market/compare` | `symbols` (≤ 12), `range` — séries rebasées 100, stats, corrélations |
+| | `/api/market/compare` | `symbols` (≤ 12), `range`, `window` (30 ou 90, facultatif : ajoute `rolling`, volatilité et corrélation glissantes) — séries rebasées 100, stats, corrélations |
 | | `/api/market/search` | `q` |
 | | `/api/market/fx/matrix` | Matrice croisée des devises majeures |
 | | `/api/market/commodities/spot` | Prix spot physiques (EIA via FRED) |

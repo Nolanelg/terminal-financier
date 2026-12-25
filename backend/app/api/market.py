@@ -40,11 +40,13 @@ async def quotes(symbols: str = Query(..., description="comma separated")):
 
 
 @router.get("/compare")
-async def compare(symbols: str, range: str = "1y"):
+async def compare(symbols: str, range: str = "1y", window: int | None = None):
     syms = [s.strip() for s in symbols.split(",") if s.strip()][:12]
     if len(syms) < 1:
         raise HTTPException(400, "symbols required")
-    return await market.compare(syms, range)
+    if window not in (None, 30, 90):
+        raise HTTPException(400, "window must be 30 or 90")
+    return await market.compare(syms, range, window)
 
 
 @router.get("/search")
