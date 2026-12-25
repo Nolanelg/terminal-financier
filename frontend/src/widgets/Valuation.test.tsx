@@ -21,12 +21,12 @@ const SCENARIO: DcfInputs = {
 
 const P = "2025-12-31";
 const prov = { source: "Yahoo Finance", source_id: "yahoo", fetched_at: "2026-12-22T00:00:00Z", timeliness: "historical", status: "ok", cached: false };
-const fin = (over: { revenue?: number | null; shares?: number; currency?: string; margin?: number | null; tax?: number | null; netDebt?: number | null; debt?: number | null } = {}) => ({
+const fin = (over: { revenue?: number | null; shares?: number; currency?: string; margin?: number | null; tax?: number | null; netDebt?: number | null; debt?: number | null; interest?: number | null } = {}) => ({
   provenance: prov, errors: [],
   data: {
     currency: over.currency ?? "EUR", periods: [P], line_sources: { TotalRevenue: "Yahoo Finance: cost of revenue + gross profit" },
     ratios: { [P]: { revenue: over.revenue === undefined ? 1000 : over.revenue, operating_margin: over.margin === undefined ? 20 : over.margin, effective_tax_rate: over.tax === undefined ? 25 : over.tax, net_debt: over.netDebt === undefined ? 100 : over.netDebt, revenue_growth: 5 } },
-    statements: { income: {}, cashflow: {}, balance: "shares" in over && !over.shares ? {} : { OrdinarySharesNumber: { [P]: over.shares ?? 10 }, StockholdersEquity: { [P]: 500 }, ...(over.debt === null ? {} : { TotalDebt: { [P]: over.debt ?? 0 } }) } },
+    statements: { income: over.interest === undefined ? {} : { InterestExpense: { [P]: over.interest } }, cashflow: {}, balance: "shares" in over && !over.shares ? {} : { OrdinarySharesNumber: { [P]: over.shares ?? 10 }, StockholdersEquity: { [P]: 500 }, ...(over.debt === null ? {} : { TotalDebt: { [P]: over.debt ?? 0 } }) } },
   },
 });
 const panel = { i: "p", type: "valuation", x: 0, y: 0, w: 1, h: 1, config: {} } as never;
@@ -308,7 +308,7 @@ describe("Tax rate and beta of the WACC tab", () => {
     openTab("WACC");
     expect(values()).toEqual({ tax: inDcf, beta: "1.24" });
     expect(inDcf).toBe("30");
-    expect(kv("WACC")).toBe("6.95%"); // half equity at 4.2% + 1.24 x 5%, half debt at 5% x (1 - 30%)
+    expect(num(kv("WACC"))).toBeCloseTo(7.195, 1); // half equity at 4.2% + 1.24 x 5%, half debt at 5.7% x (1 - 30%)
     expect(screen.queryByTestId("tax-default")).toBeNull();
   });
   it("keep 25% when the rate is missing, with the same warning as the DCF until it is changed", () => {
@@ -345,7 +345,7 @@ describe("Tax rate and beta of the WACC tab", () => {
     show("NEW");
     expect(values().beta).toBe("1");
     expect(screen.getByText(/Beta unavailable.*1\.00/)).toBeTruthy();
-    expect(kv("WACC")).toBe("6.35%"); // half equity at 9.2%, half debt at 3.5%
+    expect(num(kv("WACC"))).toBeCloseTo(6.595, 1); // half equity at 9.2%, half debt at 3.99%
   });
   it("keep a manual value when the data of the same stock are refreshed, and update the other one", () => {
     company("AAPL", 30, 1.2);
@@ -413,10 +413,10 @@ describe("Risk-free rate of the WACC tab", () => {
     open("X");
     expect(rate()).toBe("5.04");
     expect(kv("Cost of equity Ke = rf + β·ERP")).toBe("10.04%");
-    expect(kv("WACC")).toBe("6.90%"); // half equity at 10.04%, half debt at 5% x (1 - 25%)
+    expect(kv("WACC")).toBe("7.47%"); // half equity at 10.04%, half debt at 6.54% x (1 - 25%)
     fireEvent.click(screen.getByText(/Use this WACC/));
     openTab("DCF");
-    expect(field(/^WACC/).value).toBe("6.9");
+    expect(field(/^WACC/).value).toBe("7.47");
   });
   it("is the latest one published, with its own date, when the last day has no 10-year point", () => {
     env["/rates/curve/UK"] = curve("UK", [daysAgo(4), 4.9], [daysAgo(3), 4.95], [daysAgo(1), null]);
@@ -450,7 +450,7 @@ describe("Risk-free rate of the WACC tab", () => {
       company("X", "EUR");
       open("X");
       expect(rate()).toBe("4.2");
-      expect(kv("WACC")).toBe("6.48%"); // half equity at 9.2%, half debt at 3.75%
+      expect(kv("WACC")).toBe("6.74%"); // half equity at 9.2%, half debt at 5.7% x (1 - 25%)
       expect(text("rf-default")).toMatch(/default assumption.*euro area.*unavailable/i);
     });
   it("says that the rate is still loading, and never shows the one of the previous currency", () => {
@@ -500,6 +500,100 @@ describe("Risk-free rate of the WACC tab", () => {
     expect(screen.queryByTestId("rf-default")).toBeNull();
     type("4.2");
     expect(screen.queryByTestId("rf-default")).toBeNull(); // the user's own choice now
+  });
+});
+
+describe("Cost of debt of the WACC tab", () => {
+  const at = (symbol: string) => ({ i: "p", type: "valuation", x: 0, y: 0, w: 1, h: 1, config: { symbol } }) as never;
+  const company = (symbol: string, over: Parameters<typeof fin>[0] = {}, unsuited: string | null = null) => {
+    env[`/${symbol}/financials`] = fin({ currency: "USD", debt: 1000, ...over });
+    env[`/${symbol}/profile`] = profile({ shares: 10, beta: 1, currency: over.currency ?? "USD", unsuited });
+  };
+  const market = (rate: number) => { env["/rates/curve/US"] = { provenance: prov, errors: [], data: { country: "US", history: [{ date: "2026-12-24", long: rate, short: 1 }] } }; };
+  const open = (symbol: string) => {
+    const view = render(<Valuation panel={at(symbol)} />);
+    openTab("WACC");
+    return { show: (s: string) => view.rerender(<Valuation panel={at(s)} />) };
+  };
+  const cost = () => field(/Pre-tax cost of debt/).value;
+  const type = (label: RegExp, value: string) => fireEvent.change(field(label), { target: { value } });
+
+  it("is the risk-free rate shown plus 1.5 points, and is used in the WACC", () => {
+    market(5.04);
+    company("X");
+    open("X");
+    expect(cost()).toBe("6.54");
+    expect(kv("WACC")).toBe("7.47%"); // half equity at 10.04%, half debt at 6.54% x (1 - 25%)
+  });
+  it("also starts from the default risk-free rate when there is no market rate", () => {
+    company("7203.T", { currency: "JPY" });
+    open("7203.T");
+    expect(field(/Risk-free rate/).value).toBe("4.2");
+    expect(cost()).toBe("5.7");
+  });
+  it("follows the risk-free rate when the market or the user changes it", () => {
+    market(5.04);
+    company("X");
+    const { show } = open("X");
+    market(4);
+    show("X");
+    expect(cost()).toBe("5.5");
+    type(/Risk-free rate/, "3");
+    expect(cost()).toBe("4.5");
+    expect(kv("WACC")).toBe("5.69%"); // half equity at 8%, half debt at 4.5% x (1 - 25%)
+  });
+  it("says that the 1.5 points are an assumption, to be raised for a company in difficulty", () => {
+    company("X");
+    open("X");
+    expect(text("kd-note")).toMatch(/risk-free rate \+ 1\.5 points.*assumption, not company data.*raise.*heavily indebted.*difficulty/i);
+  });
+  it("keeps a typed value when the data or the risk-free rate change, and drops it with the stock", () => {
+    market(5.04);
+    company("X");
+    company("Y");
+    const { show } = open("X");
+    type(/Pre-tax cost of debt/, "9");
+    expect(kv("WACC")).toBe("8.39%"); // half equity at 10.04%, half debt at 9% x (1 - 25%)
+    expect(text("kd-note")).toMatch(/entered by hand.*6\.54%.*risk-free rate \+ 1\.5 points/i);
+    market(4);
+    company("X");
+    show("X");
+    type(/Risk-free rate/, "3");
+    openTab("DCF");
+    openTab("WACC");
+    expect(cost()).toBe("9");
+    show("Y");
+    expect(cost()).toBe("5.5");
+    expect(text("kd-note")).not.toMatch(/by hand/i);
+    show("X");
+    expect(cost()).toBe("5.5");
+  });
+  it("shows the rate paid by the company, with its year, without using it", () => {
+    company("X");
+    const { show } = open("X");
+    const before = { cost: cost(), wacc: kv("WACC") };
+    expect(screen.queryByTestId("kd-paid")).toBeNull();
+    company("X", { interest: 46 });
+    show("X");
+    expect(text("kd-paid")).toMatch(/information.*4\.60%.*2025-12-31.*interest expense.*total debt.*not used/i);
+    expect({ cost: cost(), wacc: kv("WACC") }).toEqual(before);
+  });
+  it.each([["the interest is missing", { interest: null }, null], ["the debt is missing", { interest: 46, debt: null }, null], ["there is no debt", { interest: 46, debt: 0 }, null],
+    ["the result makes no sense", { interest: 460 }, null], ["the company is a bank, whose interest is mostly paid on deposits", { interest: 46 }, "Banks"]])(
+    "shows no paid rate when %s", (_, over, activity) => {
+      company("X", over, activity);
+      open("X");
+      expect(text("kd-note")).toMatch(/assumption/);
+      expect(screen.queryByTestId("kd-paid")).toBeNull();
+    });
+  it("does not go back to an older year when the last one has no interest", () => {
+    company("AAPL");
+    const f = env["/AAPL/financials"] as ReturnType<typeof fin>;
+    Object.assign(f.data, { periods: ["2024-12-31", P] });
+    Object.assign(f.data.statements, { income: { InterestExpense: { "2024-12-31": 46, [P]: null } } });
+    Object.assign(f.data.statements.balance, { TotalDebt: { "2024-12-31": 1000, [P]: 1000 } });
+    open("AAPL");
+    expect(screen.queryByTestId("kd-paid")).toBeNull();
   });
 });
 

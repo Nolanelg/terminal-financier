@@ -7,6 +7,7 @@ import { ErrorState, Loading } from "@/components/ui/States";
 import { Tabs } from "@/components/ui/Tabs";
 import { PriceHistoryNote } from "@/components/ui/SourceBadge";
 import { LineSources } from "./LineSources";
+import { CostOfDebtNote, DEBT_SPREAD } from "./CostOfDebt";
 import { RiskFreeNote, useRiskFree } from "./RiskFree";
 import { big, fmt, pct, px, ts, NA } from "@/lib/format";
 import { enc } from "@/lib/api";
@@ -77,16 +78,18 @@ export default function Valuation({ panel }: WidgetProps) {
   const [inp, setInp] = useState<DcfInputs | null>(null);
   useEffect(() => { setInp(seed?.inputs ?? null); }, [seed]);
   // WACC builder
-  const [w, setW] = useState({ erp: 0.05, kd: 0.05 });
-  // Beta, tax rate and risk-free rate are those of the company, unless typed in: a typed value survives new data for
-  // the same stock only.
-  const [typed, setTyped] = useState<{ beta?: number; tax?: number; rf?: number }>({});
+  const [erp, setErp] = useState(0.05);
+  // Beta, tax rate, risk-free rate and cost of debt are those of the company, unless typed in: a typed value survives
+  // new data for the same stock only.
+  const [typed, setTyped] = useState<{ beta?: number; tax?: number; rf?: number; kd?: number }>({});
   useEffect(() => setTyped({}), [symbol]);
   const beta = typed.beta ?? (p?.stats?.beta ? Math.round(p.stats.beta * 100) / 100 : 1);
   const tax = typed.tax ?? seed?.inputs.taxRate ?? 0.25;
   const riskFree = useRiskFree(f?.currency);
   const rf = typed.rf ?? riskFree.value;
-  const ke = capm(rf, beta, w.erp);
+  const ke = capm(rf, beta, erp);
+  const kdDefault = rf + DEBT_SPREAD; // follows the risk-free rate, typed or not
+  const kd = typed.kd ?? kdDefault;
   // The DCF stays in the currency of the statements; only the result is converted, to be compared with the price.
   const price = p?.price;
   const fcur = f?.currency, qcur = p?.currency;
@@ -100,7 +103,7 @@ export default function Valuation({ panel }: WidgetProps) {
   const mcapRate: number | null = !!fcur && fcur === qcur ? 1 : fx?.rate ?? null;
   const equity = mcap !== null && mcapRate !== null ? mcap * mcapRate : NaN; // in the currency of the debt
   const debt = f ? (f.statements.balance.TotalDebt?.[f.periods[f.periods.length - 1]] ?? NaN) : NaN;
-  const waccCalc = wacc({ equity, debt, ke, kd: w.kd, tax });
+  const waccCalc = wacc({ equity, debt, ke, kd, tax });
 
   const scenarios: Scenario[] = (panel.config?.scenarios as Scenario[]) ?? [];
   const unsuited: string | null = p?.dcf_unsuited ?? null; // activity of a bank or an insurer
@@ -233,8 +236,12 @@ export default function Valuation({ panel }: WidgetProps) {
               <RiskFreeNote rf={riskFree} typed={typed.rf !== undefined} />
             </div>
             <NumIn label="Beta" value={beta} onChange={(v) => setTyped({ ...typed, beta: v })} step={0.05} suffix="" scale={1} />
-            <NumIn label="Equity risk premium" value={w.erp} onChange={(v) => setW({ ...w, erp: v })} />
-            <NumIn label="Pre-tax cost of debt" value={w.kd} onChange={(v) => setW({ ...w, kd: v })} />
+            <NumIn label="Equity risk premium" value={erp} onChange={setErp} />
+            <div className="flex flex-wrap items-start gap-x-2">
+              <NumIn label="Pre-tax cost of debt" value={kd} onChange={(v) => setTyped({ ...typed, kd: v })} />
+              <CostOfDebtNote base={kdDefault} typed={typed.kd !== undefined}
+                paid={unsuited ? null /* a bank mostly pays interest on deposits */ : { year: seed.last, interest: f.statements.income.InterestExpense?.[seed.last], debt, currency: fcur }} />
+            </div>
             <NumIn label="Tax rate" value={tax} onChange={(v) => setTyped({ ...typed, tax: v })} />
             {seed.taxMissing && tax === seed.inputs.taxRate && <TaxDefault rate={tax} />}
             <div className="kv mt-2">

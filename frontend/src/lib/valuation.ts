@@ -4,6 +4,7 @@
  * Formulas (all rates as decimals):
  *  CAPM          Ke = rf + beta * ERP
  *  WACC          = E/(D+E) * Ke + D/(D+E) * Kd * (1 - t)
+ *  Rate paid     = interest expense / total debt          shown for information, not used in the WACC
  *  FCFF_t        = EBIT_t * (1 - t) + D&A_t - Capex_t - dNWC_t
  *  PV            = sum FCFF_t / (1 + WACC)^(t - m)        m = 0.5 with mid-year convention
  *  TV (Gordon)   = FCFF_N * (1 + g) / (WACC - g)          requires WACC > g
@@ -78,6 +79,13 @@ export function wacc(p: { equity: number; debt: number; ke: number; kd: number; 
   const v = p.equity + p.debt;
   if (v <= 0) return NaN;
   return (p.equity / v) * p.ke + (p.debt / v) * p.kd * (1 - p.tax);
+}
+
+/** Rate paid on the debt, or null when a figure is missing or the result makes no sense (outside 0.1% to 20%). */
+export function paidRate(interest: number | null | undefined, debt: number | null | undefined): number | null {
+  if (!interest || !debt || interest < 0 || debt < 0) return null;
+  const rate = interest / debt;
+  return rate >= 0.001 && rate <= 0.2 ? rate : null;
 }
 
 export function gordon(cashflowNext: number, rate: number, growth: number): number {

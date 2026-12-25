@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capm, compsValuation, dcf, ddmGordon, ddmTwoStage, gordon, median, sensitivity, wacc, type DcfInputs } from "./valuation";
+import { capm, compsValuation, dcf, ddmGordon, ddmTwoStage, gordon, median, paidRate, sensitivity, wacc, type DcfInputs } from "./valuation";
 
 const base: DcfInputs = {
   revenue0: 1000, years: 5, growthStart: 0.1, growthEnd: 0.1, marginStart: 0.2, marginEnd: 0.2, taxRate: 0.25,
@@ -12,6 +12,14 @@ describe("CAPM / WACC / Gordon", () => {
   it("wacc weights equity and after-tax debt", () => {
     // 60/40, Ke 10%, Kd 5%, tax 25% -> 0.6*0.10 + 0.4*0.05*0.75 = 0.075
     expect(wacc({ equity: 60, debt: 40, ke: 0.1, kd: 0.05, tax: 0.25 })).toBeCloseTo(0.075, 10);
+  });
+  it("rate paid on the debt = interest / total debt", () => expect(paidRate(50, 1000)).toBeCloseTo(0.05, 10));
+  it.each([["no interest", undefined, 1000], ["interest null", null, 1000], ["no debt", 50, undefined], ["debt null", 50, null], ["zero debt", 50, 0], ["zero interest", 0, 1000],
+    ["negative interest", -50, 1000], ["negative debt", 50, -1000], ["more than 20%", 201, 1000], ["less than 0.1%", 0.9, 1000], ["not a number", NaN, 1000]])(
+    "no paid rate when a figure is missing or the result makes no sense: %s", (_, interest, debt) => expect(paidRate(interest, debt)).toBeNull());
+  it("keeps rates that are only high or low", () => {
+    expect(paidRate(200, 1000)).toBeCloseTo(0.2, 10);
+    expect(paidRate(1, 1000)).toBeCloseTo(0.001, 10);
   });
   it("gordon growth", () => expect(gordon(102, 0.1, 0.02)).toBeCloseTo(1275, 8));
   it("gordon undefined when r <= g", () => expect(Number.isNaN(gordon(1, 0.02, 0.03))).toBe(true));
