@@ -120,8 +120,7 @@ class FxTable:
                 continue
             try:
                 h, _ = await get_history(sym, "10y", "1d")
-                days = [datetime.fromtimestamp(b["t"], tz=timezone.utc).date().isoformat() for b in h["bars"]]
-                self.series[cur] = (days, [b["c"] for b in h["bars"]])
+                self.series[cur] = (_session_dates(h), [b["c"] for b in h["bars"]])
                 self.spot[cur] = h.get("price") or (h["bars"][-1]["c"] if h["bars"] else None)
             except Exception as exc:
                 errors.append(f"FX {sym}: {exc}")
@@ -286,6 +285,11 @@ def _iso(day: int) -> str:
     return datetime.fromtimestamp(day * 86400, tz=timezone.utc).date().isoformat()
 
 
+def _session_dates(h: dict) -> list[str]:
+    """Date of each bar in the calendar of its exchange. In UTC, Sydney and (in summer) currencies are a day early."""
+    return [_iso(d) for d in perf.session_days(h["bars"], h.get("utc_offset") or 0)]
+
+
 async def value_at_risk(pid: int) -> dict:
     """Possible 1-day loss: today's positions put through the daily moves of the last 2 years."""
     val = (await valuation(pid))["data"]
@@ -390,8 +394,7 @@ async def analytics(pid: int, years: int = 3) -> dict:
         cur, _ = _quote_ccy_adjust(ccy_of[s], 1)
         div = 100 if ccy_of[s] in ("GBp", "ZAc") else 1
         series = {}
-        for b in h[0]["bars"]:
-            d = datetime.fromtimestamp(b["t"], tz=timezone.utc).date().isoformat()
+        for d, b in zip(_session_dates(h[0]), h[0]["bars"]):
             r = fx.on(cur, d)
             if r:
                 series[d] = b["c"] / div * r
@@ -408,8 +411,7 @@ async def analytics(pid: int, years: int = 3) -> dict:
         bcur, _ = _quote_ccy_adjust(bh.get("currency") or base, 1)
         bdiv = 100 if bh.get("currency") in ("GBp", "ZAc") else 1
         await fx.load({bcur})
-        bmap = {datetime.fromtimestamp(b["t"], tz=timezone.utc).date().isoformat(): b["c"] / bdiv * (fx.on(bcur,
-                datetime.fromtimestamp(b["t"], tz=timezone.utc).date().isoformat()) or 0) for b in bh["bars"]}
+        bmap = {d: b["c"] / bdiv * (fx.on(bcur, d) or 0) for d, b in zip(_session_dates(bh), bh["bars"])}
         last, bvals = None, []
         for d in all_days:
             last = bmap.get(d, last)
